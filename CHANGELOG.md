@@ -3,6 +3,16 @@
 ## Unreleased
 
 ### Added
+- /.env exposure probe: `ExposureModule._check_sensitive_target()` now
+  gives /.env its own finding (ENV-001, HIGH, CWE-540) instead of the
+  generic DATA-001. A real .env file is KEY=value lines, so the probe
+  requires at least two distinct assignments (`export`-prefixed and
+  empty values count; `#` comments do not) — the old keyword pattern
+  flagged any page that merely mentioned "secret" or "token" in prose.
+  Evidence names the keys only, never the values, so the report does
+  not reproduce the leak it flags. `tests/test_sensitive_files.py`
+  covers the flag/no-flag cases and the passive-mode gate.
+  Version 1.41.0 -> 1.42.0.
 - /.git/HEAD exposure fix: `ExposureModule.SENSITIVE_FILES` probed the
   lowercase /.git/head with an unanchored `ref:` pattern, so it missed
   the file on case-sensitive servers and could match "ref:" buried in

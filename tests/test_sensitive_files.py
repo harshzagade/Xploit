@@ -4,7 +4,12 @@ HIGH finding each (DATA-001, CWE-200). The .git/HEAD probe uses the
 real uppercase path — a lowercase /.git/head misses the file on
 case-sensitive servers — and its pattern is anchored to the start of
 the body, so a page merely mentioning "ref:" in prose flags nothing.
-A soft-404 baseline guards against apps that answer 200 for every path.
+The /.env probe is stricter still: a real .env file is KEY=value
+lines, so it needs at least two distinct assignments and gets its own
+finding (ENV-001, CWE-540) — a page that merely mentions "secret" or
+"token" in prose flags nothing, and the evidence names keys, never
+values. A soft-404 baseline guards against apps that answer 200 for
+every path.
 """
 from __future__ import annotations
 
@@ -82,6 +87,12 @@ def _run_sensitive_files(scanner: FakeScanner):
     return [f for f in scanner.findings if f.id == "DATA-001"]
 
 
+def _run_env_file(scanner: FakeScanner):
+    module = ExposureModule(scanner)
+    module._check_sensitive_files()
+    return [f for f in scanner.findings if f.id == "ENV-001"]
+
+
 class TestSensitiveFiles:
     def test_git_head_exposed_flags_high(self):
         scanner = FakeScanner(responses={
@@ -142,25 +153,96 @@ class TestSensitiveFiles:
         assert _run_sensitive_files(scanner) == []
 
     def test_other_sensitive_files_still_probed(self):
-        # The table edit touched only the .git/HEAD row: /.env still flags.
+        # The table edit touched only the .git/HEAD row: /.git/config
+        # still flags as DATA-001.
+        scanner = FakeScanner(responses={
+            "/.git/config": Resp("[core]\n\trepositoryformatversion = 0\n",
+                                 status_code=200),
+        })
+        findings = _run_sensitive_files(scanner)
+        assert len(findings) == 1
+        assert findings[0].name == "Git Repository Metadata Exposure"
+
+    def test_env_file_flags_env_001(self):
         scanner = FakeScanner(responses={
             "/.env": Resp("DB_PASSWORD=hunter2\nAPP_KEY=base64:abc\n",
                           status_code=200),
         })
-        findings = _run_sensitive_files(scanner)
+        findings = _run_env_file(scanner)
         assert len(findings) == 1
+        assert findings[0].severity == HIGH
         assert findings[0].name == "Environment File Exposure"
+        assert findings[0].category == "Sensitive Data Exposure"
+        assert findings[0].cwe == "CWE-540"
+        assert findings[0].url.endswith("/.env")
+        # Evidence names the keys, never the values: the report must
+        # not reproduce the leak it flags.
+        assert "DB_PASSWORD" in findings[0].evidence
+        assert "APP_KEY" in findings[0].evidence
+        assert "hunter2" not in findings[0].evidence
+        assert "base64:abc" not in findings[0].evidence
+        # And it is ENV-001, not the generic DATA-001.
+        assert _run_sensitive_files(scanner) == []
+
+    def test_env_file_single_assignment_does_not_flag(self):
+        # One KEY=value line alone is not a .env file: a page that
+        # happens to contain a single assignment must not flag.
+        scanner = FakeScanner(responses={
+            "/.env": Resp("APP_KEY=base64:abc\n", status_code=200),
+        })
+        assert _run_env_file(scanner) == []
+
+    def test_env_file_prose_mention_does_not_flag(self):
+        # The old keyword pattern flagged any page mentioning "secret"
+        # or "token": a prose page about secrets is not a .env file.
+        scanner = FakeScanner(responses={
+            "/.env": Resp(
+                "This page explains how SECRET tokens and API keys work.\n"
+                "Never put your PASSWORD in a public file.\n",
+                status_code=200,
+            ),
+        })
+        assert _run_env_file(scanner) == []
+
+    def test_env_file_export_prefix_and_empty_values_flag(self):
+        scanner = FakeScanner(responses={
+            "/.env": Resp("export APP_KEY=\nDB_HOST=localhost\n",
+                          status_code=200),
+        })
+        findings = _run_env_file(scanner)
+        assert len(findings) == 1
+        assert "APP_KEY" in findings[0].evidence
+        assert "DB_HOST" in findings[0].evidence
+
+    def test_env_file_commented_keys_do_not_count(self):
+        # Commented-out assignments are not live secrets: only the two
+        # real assignments count toward the two-key minimum.
+        scanner = FakeScanner(responses={
+            "/.env": Resp(
+                "# DB_PASSWORD=hunter2\n"
+                "APP_KEY=base64:abc\n"
+                "DB_HOST=localhost\n",
+                status_code=200,
+            ),
+        })
+        findings = _run_env_file(scanner)
+        assert len(findings) == 1
+        assert "DB_PASSWORD" not in findings[0].evidence
 
     def test_check_does_not_run_in_passive_mode(self):
         scanner = FakeScanner(responses={
             "/.git/HEAD": Resp("ref: refs/heads/main\n", status_code=200),
+            "/.env": Resp("DB_PASSWORD=hunter2\nAPP_KEY=base64:abc\n",
+                          status_code=200),
         })
         scanner.mode = "passive"
         scanner.pages = {}
         scanner.forms = []
         ExposureModule(scanner).run()
         assert "/.git/HEAD" not in scanner.probe_paths
+        assert "/.env" not in scanner.probe_paths
         assert [f for f in scanner.findings if f.id == "DATA-001"] == []
+        assert [f for f in scanner.findings if f.id == "ENV-001"] == []
 
     def test_check_runs_in_active_mode_via_run(self):
         scanner = FakeScanner(responses={

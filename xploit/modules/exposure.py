@@ -8,6 +8,14 @@ from .base import BaseModule
 from ..scanner import Finding, HIGH, MEDIUM, LOW, PASSIVE
 
 
+# A line of a real .env file: KEY=value, optionally `export`-prefixed,
+# with optional spaces around the `=`. Comment lines (# ...) and blank
+# lines never match: the line must start with the key itself.
+_ENV_ASSIGNMENT_RE = re.compile(
+    r"(?m)^[ \t]*(?:export[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)\s*="
+)
+
+
 class ExposureModule(BaseModule):
     name = "Exposure & Access Control Heuristics"
     category = "Exposure"
@@ -26,7 +34,11 @@ class ExposureModule(BaseModule):
     )
     IDOR_FIELD_NAMES = {"id", "uid", "user_id", "account_id", "order_id", "profile_id", "guid", "uuid", "key", "handle"}
     SENSITIVE_FILES = {
-        "/.env": (r"(?i)(DB_|DATABASE_URL|APP_KEY|SECRET|API[_-]?KEY|PASSWORD|TOKEN)", "Environment File Exposure"),
+        # /.env is matched by the KEY=value assignment pattern, not by
+        # secret-ish keywords: see _check_sensitive_target, which gives
+        # it its own ENV-001 finding (CWE-540) once at least two distinct
+        # assignments are present.
+        "/.env": (r"(?m)^[ \t]*(?:export[ \t]+)?[A-Za-z_][A-Za-z0-9_]*\s*=", "Environment File Exposure"),
         "/.git/config": (r"(?i)(\[core\]|\[remote )", "Git Repository Metadata Exposure"),
         "/.git/HEAD": (r"(?i)\Aref:", "Git HEAD Disclosure"),
         "/.svn/entries": (r"(?i)svn:", "Subversion Metadata Exposure"),
@@ -261,7 +273,35 @@ class ExposureModule(BaseModule):
         if baseline_len > 0 and abs(len(response.text) - baseline_len) < 500:
             return
 
-        if re.search(pattern, response.text[:20000]):
+        body = response.text[:20000]
+        if path == "/.env":
+            # /.env gets its own finding (ENV-001, CWE-540): a real .env
+            # file is KEY=value lines, so require at least two distinct
+            # assignments. The old keyword pattern flagged any page that
+            # merely mentioned "secret" or "token" in prose. Evidence
+            # names the keys only — never the values, or the report
+            # would reproduce the leak it flags.
+            keys = sorted({m.group(1) for m in _ENV_ASSIGNMENT_RE.finditer(body)})
+            if len(keys) < 2:
+                return
+            self.add_finding(Finding(
+                id="ENV-001",
+                name="Environment File Exposure",
+                category="Sensitive Data Exposure",
+                severity=HIGH,
+                confidence="High",
+                url=target,
+                evidence=(
+                    f"Accessible /.env contains {len(keys)} KEY=value "
+                    f"assignments (e.g. {', '.join(keys[:3])})."
+                ),
+                impact="A leaked .env file hands over database credentials, API keys and application secrets.",
+                remediation="Remove .env from the web root, block it at the server, and rotate every secret it contained.",
+                cwe="CWE-540",
+            ))
+            return
+
+        if re.search(pattern, body):
             self.add_finding(Finding(
                 id="DATA-001",
                 name=name,
