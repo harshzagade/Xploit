@@ -3,6 +3,17 @@
 ## Unreleased
 
 ### Added
+- Sensitive values in query strings: `GeneralModule._check_sensitive_query_params()`
+  now flags crawled URLs carrying a password, API key, secret, token or
+  session id in the query string as one MEDIUM finding per (host,
+  parameter) (SENSURL-001, CWE-598). Matching is by parameter-name stem
+  (`db_password` and `user-token` match; `bypass`, `compass`, `sort_key`
+  and a bare `key` do not), empty values are not leaks, and both the
+  finding URL and the evidence are redacted so the report never
+  reproduces the value it flags. Passive — only crawled URLs are
+  inspected. `tests/test_sensitive_query_params.py` covers the
+  flag/no-flag cases, grouping, redaction and the no-requests property.
+  Version 1.42.0 -> 1.43.0.
 - /.env exposure probe: `ExposureModule._check_sensitive_target()` now
   gives /.env its own finding (ENV-001, HIGH, CWE-540) instead of the
   generic DATA-001. A real .env file is KEY=value lines, so the probe

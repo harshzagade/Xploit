@@ -9,7 +9,7 @@ import socket
 import ssl
 import warnings
 from datetime import datetime, timezone
-from urllib.parse import parse_qsl, urljoin, urlparse
+from urllib.parse import parse_qsl, urlencode, urljoin, urlparse, urlunparse
 
 from .base import BaseModule
 from ..scanner import Finding, HIGH, MEDIUM, LOW, INFO, PASSIVE, normalize_path
@@ -150,6 +150,51 @@ def _redact_jwt(value: str) -> str:
     reproduce the leak it is flagging. Only the shape is kept.
     """
     return _JWT_SHAPE_RE.sub("<jwt-redacted>", value or "")
+
+
+# Sensitive query parameters (SENSURL-001): parameter names that carry
+# a credential-shaped value — passwords, API keys, secrets, bearer-style
+# tokens, session ids. Matching is by name stem, not by value, and the
+# name is normalized (lowercased, `-` folded to `_`) and matched as a
+# whole name or a `_`-separated suffix, so `db_password` and
+# `user-token` match while `bypass`, `compass`, `sort_key` and
+# `secret_question` do not. A bare `key` is deliberately absent: it is
+# usually a cache, sort or lookup key, not a credential.
+_SENSITIVE_PARAM_STEMS = frozenset({
+    "password", "passwd", "pwd", "pass",
+    "api_key", "apikey", "api_secret",
+    "secret", "client_secret", "app_secret",
+    "access_token", "auth_token", "id_token", "refresh_token",
+    "session_token", "token",
+    "private_key",
+    "sessionid", "jsessionid", "phpsessid",
+})
+
+
+def _is_sensitive_param(name: str) -> bool:
+    """True when a query parameter name carries a credential-shaped value."""
+    normalized = name.lower().replace("-", "_")
+    return any(
+        normalized == stem or normalized.endswith("_" + stem)
+        for stem in _SENSITIVE_PARAM_STEMS
+    )
+
+
+def _redact_param_value(url: str, param: str) -> str:
+    """Rebuild ``url`` with every ``param`` value replaced by [redacted].
+
+    The finding is *about* a URL that carries a secret, so the URL
+    itself must never reach the report intact — the scanner would
+    reproduce the leak it is flagging. Other parameters are kept so the
+    URL stays recognizable.
+    """
+    parsed = urlparse(url)
+    pairs = [
+        (name, "[redacted]" if name.lower() == param.lower() else value)
+        for name, value in parse_qsl(parsed.query, keep_blank_values=True)
+    ]
+    query = urlencode(pairs).replace("%5Bredacted%5D", "[redacted]")
+    return urlunparse(parsed._replace(query=query))
 
 
 def _response_sets_session_cookie(res) -> bool:
@@ -424,6 +469,7 @@ class GeneralModule(BaseModule):
         self._check_cacheability()
         self._check_directory_listing()
         self._check_jwt_in_url()
+        self._check_sensitive_query_params()
         self._check_auth_issues()
         self._check_file_upload()
         self._check_clickjacking()
@@ -1011,6 +1057,53 @@ class GeneralModule(BaseModule):
                 ),
                 impact="JWTs in URLs are written to server access logs, browser history, Referer headers and shared links, so a bearer token meant for an Authorization header can be replayed by anyone who sees the URL.",
                 remediation="Move tokens out of URLs: send them in the Authorization header (or a Secure, HttpOnly, SameSite cookie) and stop putting them in query strings or redirect targets.",
+                cwe="CWE-598",
+            ))
+
+    def _check_sensitive_query_params(self):
+        # Sensitive values in query strings (SENSURL-001): a password,
+        # API key, secret or token carried in a URL leaks into server
+        # access logs, browser history, Referer headers and shared
+        # links — the same exposure class as JWT-001, but matched on
+        # the parameter NAME, so any credential-shaped value is caught
+        # even when it is not a JWT. Passive: inspects crawled page
+        # URLs only, no new requests. Hits group per (host, parameter)
+        # — the same leaky parameter across pages is one finding — and
+        # both the finding URL and the evidence are redacted, so the
+        # report never reproduces the value it flags. Empty values are
+        # not leaks; a bare `key` is not a credential.
+        hits: dict[tuple[str, str], list[str]] = {}
+        display: dict[tuple[str, str], str] = {}
+        for url in self.scanner.pages:
+            host = urlparse(url).netloc.lower()
+            for name, value in parse_qsl(
+                urlparse(url).query, keep_blank_values=True
+            ):
+                if not value.strip() or not _is_sensitive_param(name):
+                    continue
+                key = (host, name.lower())
+                hits.setdefault(key, []).append(url)
+                display.setdefault(key, name)
+        for (host, param), urls in sorted(hits.items()):
+            distinct = sorted(set(urls))
+            first_url = _redact_param_value(distinct[0], display[(host, param)])
+            n = len(distinct)
+            suffix = f" (+{n - 1} more URL(s))" if n > 1 else ""
+            self.add_finding(Finding(
+                id="SENSURL-001",
+                name="Sensitive Value in Query String",
+                category="Information Disclosure",
+                severity=MEDIUM,
+                confidence="High",
+                url=first_url,
+                parameter=display[(host, param)],
+                evidence=(
+                    f"Sensitive value in `{display[(host, param)]}` query "
+                    f"parameter on {host}, first seen on "
+                    f"{first_url}{suffix}"
+                ),
+                impact="Credentials and tokens in URLs are written to server access logs, browser history, Referer headers and shared links, so anyone who sees the URL can reuse the value.",
+                remediation="Move secrets out of URLs: send them in POST bodies or Authorization headers (or a Secure, HttpOnly, SameSite cookie) and stop putting them in query strings or links.",
                 cwe="CWE-598",
             ))
 
