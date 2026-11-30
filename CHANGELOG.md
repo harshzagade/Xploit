@@ -3,6 +3,16 @@
 ## Unreleased
 
 ### Added
+- CSP report-only audit: `GeneralModule._check_headers()` now flags a
+  root page that sends only Content-Security-Policy-Report-Only, with
+  no enforced Content-Security-Policy header, as one INFO finding
+  (CSP-003, CWE-693). A report-only policy is never enforced, so the
+  site has no CSP in practice; the absent enforced header still flags
+  HDR-CSP as well, and the two findings say different things (no
+  enforced policy exists vs the only policy present merely reports).
+  An enforced policy alongside Report-Only, or neither header, flags
+  nothing. `tests/test_csp_report_only.py` covers the flag/no-flag
+  cases and the HTTP/HTTPS behaviour. Version 1.45.0 -> 1.46.0.
 - OpenAPI/Swagger spec exposure probe: `GeneralModule._check_openapi_exposure()`
   now GETs /openapi.json and /swagger.json and flags a 200 whose body
   parses as JSON carrying an "openapi" or "swagger" string field as one

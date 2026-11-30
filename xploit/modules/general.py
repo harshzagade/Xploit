@@ -496,6 +496,31 @@ class GeneralModule(BaseModule):
                 severity=sev, confidence="High", url=res.url, evidence=f"Missing {h} header",
                 impact=impact, remediation=f"Set {h} header.", cwe=cwe
             ))
+        # CSP-003: a response that carries only Content-Security-Policy-
+        # Report-Only has no enforced policy at all — the report-only
+        # header never blocks anything, so the site has no CSP in
+        # practice. The missing-header loop above already flags HDR-CSP
+        # for the absent enforced header; this finding names the
+        # specific misconfiguration (a policy that only reports).
+        if ("content-security-policy" not in headers
+                and "content-security-policy-report-only" in headers):
+            ro_value = headers["content-security-policy-report-only"]
+            self.add_finding(Finding(
+                id="CSP-003",
+                name="Report-Only CSP With No Enforced Policy",
+                category="Content Security Policy",
+                severity=INFO,
+                confidence="High",
+                url=res.url,
+                evidence=(
+                    "Only Content-Security-Policy-Report-Only is set "
+                    f"({ro_value[:200]!r}); "
+                    "no enforced Content-Security-Policy header"
+                ),
+                impact="A report-only policy is never enforced, so browsers apply no content policy on this response and injected scripts or untrusted resources are not blocked.",
+                remediation="Ship the same policy as an enforced Content-Security-Policy header (keep Report-Only alongside it while testing, then remove it once the policy is proven).",
+                cwe="CWE-693"
+            ))
         tech_header_ids = {
             "server": "INFO-SVR",
             "x-powered-by": "INFO-XPB",
