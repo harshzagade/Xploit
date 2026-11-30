@@ -208,7 +208,6 @@ class SensitiveDataModule(BaseModule):
         # Check for JWT tokens in page source
         jwt_matches = self.JWT_PATTERN.findall(text)
         if jwt_matches:
-            token = jwt_matches[0]
             self.add_finding(Finding(
                 id="SENSDATA-008",
                 name="JWT Token Exposed in Page Source",
@@ -216,7 +215,7 @@ class SensitiveDataModule(BaseModule):
                 severity=HIGH,
                 confidence="Medium",
                 url=url,
-                evidence=f"JWT token found in response: {token[:20]}...",
+                evidence="JWT token found in response (token redacted)",
                 impact="A JWT in page source may be a valid session or API token. If not expired or bound to an IP, an attacker can reuse it to impersonate the user.",
                 remediation="Never embed tokens in page source. Deliver session tokens only via Set-Cookie with HttpOnly.",
                 cwe="CWE-522"

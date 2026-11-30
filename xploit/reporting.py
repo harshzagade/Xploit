@@ -10,7 +10,9 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from . import __version__
-from .scanner import Finding, ScanResult, summarize_findings
+from .scanner import (
+    Finding, ScanResult, summarize_findings, redact_url_secrets,
+)
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 
@@ -155,12 +157,12 @@ def render_text_report(result: ScanResult, colors: bool = True,
             param_str = f"  {DIM}params: {params}{RESET}" if params else ""
             if entry.get("kind") == "form":
                 lines.append(f"  {BOLD}{entry.get('method', '')} "
-                             f"{sanitize_terminal(entry.get('url', ''))}{RESET}"
+                             f"{sanitize_terminal(redact_url_secrets(entry.get('url', '')))}{RESET}"
                              f"  {DIM}(form on "
-                             f"{sanitize_terminal(entry.get('page_url', ''))}){RESET}")
+                             f"{sanitize_terminal(redact_url_secrets(entry.get('page_url', '')))}){RESET}")
             else:
                 lines.append(f"  {BOLD}{entry.get('method', 'GET')} "
-                             f"{sanitize_terminal(entry.get('url', ''))}{RESET}")
+                             f"{sanitize_terminal(redact_url_secrets(entry.get('url', '')))}{RESET}")
             if param_str:
                 lines.append(f"    {param_str}")
         lines.append("")
@@ -213,7 +215,7 @@ def render_text_report(result: ScanResult, colors: bool = True,
         retest_str = sanitize_terminal(finding.retest_status) if finding.retest_status != "not_run" else ""
 
         for line in filter(None, [
-            _field("url",    sanitize_terminal(finding.url)),
+            _field("url",    sanitize_terminal(redact_url_secrets(finding.url))),
             _field("param",  sanitize_terminal(finding.parameter)),
             _field("method", sanitize_terminal(finding.method) if finding.method != "GET" else ""),
             _field("found",  sanitize_terminal(finding.evidence)),
@@ -237,7 +239,7 @@ def render_text_report(result: ScanResult, colors: bool = True,
         lines.append("")
         for finding in sorted(hidden_findings, key=_finding_sort_key):
             col = SEV_COLOR.get(finding.severity, "")
-            short_url = sanitize_terminal(finding.url).replace("https://", "").replace("http://", "")
+            short_url = sanitize_terminal(redact_url_secrets(finding.url)).replace("https://", "").replace("http://", "")
             param = f"  {DIM}· param: {sanitize_terminal(finding.parameter)}{RESET}" if finding.parameter else ""
             lines.append(f"  {col}{finding.severity:<6}{RESET}  {sanitize_terminal(finding.name)}"
                          f"  {DIM}— {short_url}{RESET}{param}")
@@ -269,7 +271,7 @@ def render_csv_reports(results: list[ScanResult]) -> str:
     writer.writerow(_CSV_HEADER)
     for result in results:
         for finding in result.findings:
-            writer.writerow([finding.id, finding.severity, finding.url,
+            writer.writerow([finding.id, finding.severity, redact_url_secrets(finding.url),
                              finding.parameter, finding.evidence])
     return buf.getvalue().rstrip("\n")
 
@@ -317,7 +319,7 @@ def _sarif_result(finding: Finding) -> dict:
         "message": {"text": finding.evidence},
         "locations": [{
             "physicalLocation": {
-                "artifactLocation": {"uri": finding.url},
+                "artifactLocation": {"uri": redact_url_secrets(finding.url)},
             },
         }],
     }
@@ -435,7 +437,7 @@ def _html_finding(finding: Finding) -> str:
                 "attached</span>" if finding.verified
                 else "<span class=\"unverified\">unverified</span>")
     rows = [
-        ("URL", html.escape(finding.url)),
+        ("URL", html.escape(redact_url_secrets(finding.url))),
         ("Parameter", html.escape(finding.parameter)),
         ("Method", html.escape(finding.method) if finding.method != "GET" else ""),
         ("Evidence", f"<code>{html.escape(finding.evidence)}</code>"),
@@ -531,7 +533,7 @@ def _junit_testcase(finding: Finding) -> ET.Element:
     if finding.severity != "HIGH":
         return case
     detail = "\n".join(filter(None, [
-        f"URL: {finding.url}",
+        f"URL: {redact_url_secrets(finding.url)}",
         f"Parameter: {finding.parameter}" if finding.parameter else "",
         f"Method: {finding.method}" if finding.method != "GET" else "",
         f"Evidence: {finding.evidence}",
@@ -540,7 +542,7 @@ def _junit_testcase(finding: Finding) -> ET.Element:
         f"Remediation: {finding.remediation}" if finding.remediation else "",
     ]))
     failure = ET.SubElement(case, "failure", {
-        "message": f"{finding.id} ({finding.severity}) at {finding.url}",
+        "message": f"{finding.id} ({finding.severity}) at {redact_url_secrets(finding.url)}",
         "type": finding.severity,
     })
     failure.text = detail

@@ -259,6 +259,22 @@
   Version 1.24.0 -> 1.25.0.
 
 ### Fixed
+- Reports no longer reproduce the secrets they flag: `redact_url_secrets()`
+  (new in scanner.py) masks values of sensitive-named query parameters as
+  `[redacted]` and JWT-shaped tokens as `<jwt-redacted>` on every URL the
+  report layer prints — pages_seen, finding URLs and proof URLs in JSON,
+  text, CSV, HTML, SARIF and JUnit output, and dry-run entry-point URLs.
+  Other parameters keep their original encoding, and a URL with nothing
+  to redact passes through byte-identical. SENSDATA-008 evidence no longer
+  prints the first 20 characters of a JWT found in page source. Only the
+  serialized form redacts: the in-memory Finding keeps the real URL, so
+  --retest can still replay the proof and checkpoints still persist it
+  (`finding.to_dict()` stays raw). The sensitive-parameter stems and JWT
+  shape regex moved from general.py into scanner.py as the single
+  canonical copy. `tests/test_report_redaction.py` covers the helper,
+  the to_dict redaction, all six renderers, the dry-run listing, the
+  SENSDATA-008 evidence, and the raw-object guarantee. Version 1.44.0
+  -> 1.45.0.
 - Error-page responses are no longer silently skipped: `requests.Response.__bool__`
   is `.ok`, so the modules' `if not res` / `if res` guards discarded every 4xx/5xx
   page before any check read its body. All response-presence guards in the

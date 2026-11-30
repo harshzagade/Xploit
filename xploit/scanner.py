@@ -51,7 +51,7 @@ import time
 from dataclasses import asdict, dataclass, field
 from typing import Iterable, Callable, Set
 from time import sleep
-from urllib.parse import parse_qsl, urldefrag, urlencode, urljoin, urlparse, urlunparse
+from urllib.parse import parse_qsl, unquote_plus, urldefrag, urlencode, urljoin, urlparse, urlunparse
 from urllib.robotparser import RobotFileParser
 
 import requests
@@ -261,7 +261,13 @@ class ScanResult:
 
     def to_dict(self) -> dict:
         """Serialize the result for JSON reports, including the computed
-        severity summary and the total/verified finding counts."""
+        severity summary and the total/verified finding counts.
+
+        URLs are redacted on the way out (see redact_url_secrets): a
+        pages_seen entry or finding URL carrying a token or credential
+        must not reach a shared report intact. The Finding objects keep
+        the real URLs — only this serialized form masks them.
+        """
         summary = summarize_findings(self.findings)
         return {
             "target": self.target,
@@ -273,9 +279,9 @@ class ScanResult:
             "scope_prefix": self.scope_prefix,
             "completion_percent": self.completion_percent,
             "checks_run": self.checks_run,
-            "pages_seen": self.pages_seen,
+            "pages_seen": [redact_url_secrets(u) for u in self.pages_seen],
             "forms_seen": self.forms_seen,
-            "findings": [finding.to_dict() for finding in self.findings],
+            "findings": [_redacted_finding_dict(f) for f in self.findings],
             "errors": self.errors,
             "exclude_patterns": list(self.exclude_patterns),
             "modules": list(self.modules),
@@ -285,7 +291,7 @@ class ScanResult:
             "unique_issue_count": len({f.id for f in self.findings}),
             "target_profile": self.target_profile,
             "retest_summary": self.retest_summary,
-            "entry_points": list(self.entry_points),
+            "entry_points": [_redacted_entry_point(e) for e in self.entry_points],
             "robots_skipped": self.robots_skipped,
             "auth_method": self.auth_method,
         }
@@ -443,6 +449,119 @@ def finding_dedupe_key(finding: "Finding") -> tuple:
     wins; its method is what the report shows).
     """
     return (finding.id, normalize_dedupe_url(finding.url), finding.parameter or "")
+
+
+# Sensitive query parameters (SENSURL-001 / JWT-001): parameter names that
+# carry a credential-shaped value — passwords, API keys, secrets,
+# bearer-style tokens, session ids. Matching is by name stem, not by
+# value, and the name is normalized (lowercased, `-` folded to `_`) and
+# matched as a whole name or a `_`-separated suffix, so `db_password`
+# and `user-token` match while `bypass`, `compass`, `sort_key` and
+# `secret_question` do not. A bare `key` is deliberately absent: it is
+# usually a cache, sort or lookup key, not a credential.
+_SENSITIVE_PARAM_STEMS = frozenset({
+    "password", "passwd", "pwd", "pass",
+    "api_key", "apikey", "api_secret",
+    "secret", "client_secret", "app_secret",
+    "access_token", "auth_token", "id_token", "refresh_token",
+    "session_token", "token",
+    "private_key",
+    "sessionid", "jsessionid", "phpsessid",
+})
+
+
+def _is_sensitive_param(name: str) -> bool:
+    """True when a query parameter name carries a credential-shaped value."""
+    normalized = name.lower().replace("-", "_")
+    return any(
+        normalized == stem or normalized.endswith("_" + stem)
+        for stem in _SENSITIVE_PARAM_STEMS
+    )
+
+
+# JWT shape: three base64url segments of 4+ characters, so dotted version
+# strings like "1.2.3" never match. Shape alone is not proof of a JWT —
+# _jwt_alg() in general.py also requires the first segment to decode to a
+# JSON object carrying "alg" — but for redaction, shape is enough: a
+# three-part token in a URL is treated as a secret until proven otherwise.
+_JWT_SHAPE_RE = re.compile(r"[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}")
+
+
+def _redact_query_values(query: str) -> str:
+    """Mask values of sensitive-named parameters in a raw query string.
+
+    Only the value portion of a sensitive parameter is replaced; every
+    other byte of the query is left untouched, so benign parameters keep
+    their original encoding instead of being re-encoded.
+    """
+    parts = []
+    for pair in query.split("&"):
+        name, sep, _value = pair.partition("=")
+        try:
+            decoded = unquote_plus(name)
+        except (ValueError, TypeError):
+            decoded = name
+        if sep and _is_sensitive_param(decoded):
+            parts.append(name + "=[redacted]")
+        else:
+            parts.append(pair)
+    return "&".join(parts)
+
+
+def redact_url_secrets(url: str) -> str:
+    """Rebuild ``url`` with secret-carrying query values masked.
+
+    The report layer calls this on every URL it prints — pages_seen,
+    finding URLs, dry-run entry points — so a scan report never
+    reproduces the leak it flags. Two rules, both name/shape based so no
+    secret value is ever inspected: values of sensitive-named query
+    parameters become ``[redacted]``, and any JWT-shaped token anywhere
+    in the URL becomes ``<jwt-redacted>``. Other parameters are kept so
+    the URL stays recognizable, and a URL with nothing to redact is
+    returned byte-identical. The in-memory Finding keeps the real URL
+    (--retest replays it, checkpoints persist it); only serialized
+    reports redact. Unparseable input falls back to the raw string so
+    redaction can never crash a scan.
+    """
+    if not url:
+        return url
+    try:
+        parsed = urlparse(url)
+        pairs = parse_qsl(parsed.query, keep_blank_values=True)
+    except (ValueError, TypeError):
+        return _JWT_SHAPE_RE.sub("<jwt-redacted>", url)
+    if not any(_is_sensitive_param(name) for name, _ in pairs) and not (
+        _JWT_SHAPE_RE.search(url)
+    ):
+        return url
+    rebuilt = urlunparse(
+        parsed._replace(query=_redact_query_values(parsed.query))
+    )
+    return _JWT_SHAPE_RE.sub("<jwt-redacted>", rebuilt)
+
+
+def _redacted_finding_dict(finding: "Finding") -> dict[str, object]:
+    """Serialize a finding for reports with secret-carrying URLs masked.
+
+    Only the serialized form redacts: the Finding object keeps the real
+    URL so --retest can replay the proof and checkpoints can persist it.
+    """
+    data = finding.to_dict()
+    data["url"] = redact_url_secrets(str(data.get("url") or ""))
+    data["proof_url"] = redact_url_secrets(str(data.get("proof_url") or ""))
+    return data
+
+
+def _redacted_entry_point(entry: dict) -> dict:
+    """Copy a dry-run entry point with secret-carrying URLs masked."""
+    redacted = dict(entry)
+    if isinstance(redacted.get("url"), str):
+        redacted["url"] = redact_url_secrets(redacted["url"])
+    if isinstance(redacted.get("page_url"), str):
+        redacted["page_url"] = redact_url_secrets(redacted["page_url"])
+    return redacted
+
+
 def parse_proxy_url(raw: str | None) -> dict[str, str] | None:
     """Normalize a --proxy value to the ``{"http": ..., "https": ...}``
     mapping ``requests`` expects for a session.

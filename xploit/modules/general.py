@@ -12,7 +12,10 @@ from datetime import datetime, timezone
 from urllib.parse import parse_qsl, urlencode, urljoin, urlparse, urlunparse
 
 from .base import BaseModule
-from ..scanner import Finding, HIGH, MEDIUM, LOW, INFO, PASSIVE, normalize_path
+from ..scanner import (
+    Finding, HIGH, MEDIUM, LOW, INFO, PASSIVE, normalize_path,
+    _JWT_SHAPE_RE, _is_sensitive_param,
+)
 
 # Fallback binary-extension check used by _check_cors when the scanner does
 # not expose is_binary_asset (e.g. in lightweight test stubs). Mirrors the
@@ -109,11 +112,11 @@ _DIRLIST_H1_RE = re.compile(
 )
 
 
-# JWT in URL (JWT-001): three base64url segments of 4+ characters, so
+# JWT in URL (JWT-001): _JWT_SHAPE_RE lives in scanner.py alongside
+# redact_url_secrets() — three base64url segments of 4+ characters, so
 # dotted version strings like "1.2.3" never match. Shape alone is not
 # enough — _jwt_alg() also requires the first segment to decode to a
 # JSON object carrying "alg", which is a real JWT header.
-_JWT_SHAPE_RE = re.compile(r"[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}")
 
 
 def _jwt_alg(value: str) -> str | None:
@@ -150,34 +153,6 @@ def _redact_jwt(value: str) -> str:
     reproduce the leak it is flagging. Only the shape is kept.
     """
     return _JWT_SHAPE_RE.sub("<jwt-redacted>", value or "")
-
-
-# Sensitive query parameters (SENSURL-001): parameter names that carry
-# a credential-shaped value — passwords, API keys, secrets, bearer-style
-# tokens, session ids. Matching is by name stem, not by value, and the
-# name is normalized (lowercased, `-` folded to `_`) and matched as a
-# whole name or a `_`-separated suffix, so `db_password` and
-# `user-token` match while `bypass`, `compass`, `sort_key` and
-# `secret_question` do not. A bare `key` is deliberately absent: it is
-# usually a cache, sort or lookup key, not a credential.
-_SENSITIVE_PARAM_STEMS = frozenset({
-    "password", "passwd", "pwd", "pass",
-    "api_key", "apikey", "api_secret",
-    "secret", "client_secret", "app_secret",
-    "access_token", "auth_token", "id_token", "refresh_token",
-    "session_token", "token",
-    "private_key",
-    "sessionid", "jsessionid", "phpsessid",
-})
-
-
-def _is_sensitive_param(name: str) -> bool:
-    """True when a query parameter name carries a credential-shaped value."""
-    normalized = name.lower().replace("-", "_")
-    return any(
-        normalized == stem or normalized.endswith("_" + stem)
-        for stem in _SENSITIVE_PARAM_STEMS
-    )
 
 
 def _redact_param_value(url: str, param: str) -> str:
