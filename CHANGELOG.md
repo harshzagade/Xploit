@@ -3,6 +3,18 @@
 ## Unreleased
 
 ### Added
+- HSTS max-age audit: `GeneralModule._check_headers()` now flags an
+  HTTPS root that sends Strict-Transport-Security with max-age under
+  6 months (15552000 seconds) or without includeSubDomains as one LOW
+  finding (HDR-HSTS-002, CWE-319), alongside the existing HDR-HSTS
+  missing-header check. A missing or unparseable max-age flags too,
+  since it cannot be trusted to pin anything; max-age=0 (pin cleared)
+  is the weakest value and flags as well. The evidence names the raw
+  header value and each reason, so both weaknesses show in one
+  finding when both are present. HTTPS-gated like HDR-HSTS: an HTTP
+  root flags nothing. `tests/test_hsts_weak.py` covers the flag/no-flag
+  cases, the both-reasons case, and the HTTP gate. Version 1.46.0 ->
+  1.47.0.
 - CSP report-only audit: `GeneralModule._check_headers()` now flags a
   root page that sends only Content-Security-Policy-Report-Only, with
   no enforced Content-Security-Policy header, as one INFO finding

@@ -521,6 +521,51 @@ class GeneralModule(BaseModule):
                 remediation="Ship the same policy as an enforced Content-Security-Policy header (keep Report-Only alongside it while testing, then remove it once the policy is proven).",
                 cwe="CWE-693"
             ))
+        # HDR-HSTS-002: an HTTPS root that sends Strict-Transport-
+        # Security with a max-age under 6 months, or without
+        # includeSubDomains, gets only weak HSTS protection — a short
+        # max-age lets the pin expire quickly, and without
+        # includeSubDomains subdomains stay unprotected. A missing
+        # max-age (or one that does not parse) cannot be trusted to
+        # pin anything, so it flags too. The missing-header loop above
+        # already flags HDR-HSTS when the header is absent entirely.
+        if res.url.startswith("https://"):
+            hsts = headers.get("strict-transport-security")
+            if hsts is not None:
+                directives = [d.strip() for d in hsts.split(";")]
+                max_age = None
+                for d in directives:
+                    nospace = d.replace(" ", "").lower()
+                    if nospace.startswith("max-age="):
+                        try:
+                            max_age = int(nospace.split("=", 1)[1])
+                        except ValueError:
+                            max_age = None
+                reasons = []
+                if max_age is None:
+                    reasons.append("no valid max-age")
+                elif max_age < 15552000:
+                    reasons.append(
+                        f"max-age is {max_age} seconds (under 6 months)")
+                if not any(d.replace(" ", "").lower() == "includesubdomains"
+                           for d in directives):
+                    reasons.append("no includeSubDomains")
+                if reasons:
+                    self.add_finding(Finding(
+                        id="HDR-HSTS-002",
+                        name="Weak Strict-Transport-Security",
+                        category="Insecure HTTP Headers",
+                        severity=LOW,
+                        confidence="High",
+                        url=res.url,
+                        evidence=(
+                            f"Strict-Transport-Security: {hsts[:200]!r} — "
+                            + "; ".join(reasons)
+                        ),
+                        impact="A short HSTS max-age lets the pin expire quickly and a missing includeSubDomains leaves subdomains unprotected, so a first visit over plain HTTP stays open to SSL stripping longer than it should.",
+                        remediation="Set Strict-Transport-Security: max-age=31536000; includeSubDomains (and add preload once the policy is proven on all subdomains).",
+                        cwe="CWE-319"
+                    ))
         tech_header_ids = {
             "server": "INFO-SVR",
             "x-powered-by": "INFO-XPB",
