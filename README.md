@@ -333,6 +333,7 @@ Xploit detects **25+ vulnerability types** across OWASP Top 10 categories:
 | **Sensitive Data** | API keys in comments | Regex pattern matching |
 | | Environment file (/.env) exposed | KEY=value assignment detection (ENV-001) |
 | | Sensitive values in query strings | Credential-name parameter audit (SENSURL-001) |
+| | OpenAPI/Swagger spec exposed | /openapi.json + /swagger.json probing (API-001) |
 | | Config file exposure | Known file probing |
 | | Technology disclosure | Header analysis |
 | | Technology headers leaked on error pages | 404-probe header comparison vs normal pages |

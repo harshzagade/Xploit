@@ -483,6 +483,7 @@ class GeneralModule(BaseModule):
             self._check_security_txt()
             self._check_robots_txt()
             self._check_graphql_introspection()
+            self._check_openapi_exposure()
             self._check_cors()
 
     def _check_headers(self):
@@ -1615,6 +1616,60 @@ class GeneralModule(BaseModule):
             remediation="Disable introspection in production (most servers offer an introspection: false / disable-introspection option), or gate the /graphql endpoint behind authentication so only trusted clients can query the schema.",
             cwe="CWE-200",
         ))
+
+    def _check_openapi_exposure(self):
+        # OpenAPI/Swagger spec exposure (API-001, INFO, CWE-200): a
+        # published /openapi.json or /swagger.json documents the whole API
+        # surface — every path, parameter and schema — so the report notes
+        # each live spec. Flag only a 200 whose body parses as JSON
+        # carrying an "openapi" or "swagger" string field; a missing file,
+        # a non-200 answer, a non-JSON body, or JSON without the field
+        # flags nothing. The spec version and path count go in the
+        # evidence so the analyst can see how much surface is documented.
+        # No replayable proof is attached: the finding is the document
+        # itself, and a --retest replay of a plain GET would only
+        # re-fetch it. Runs only in non-passive modes: it fetches URLs
+        # outside the crawl, like the GraphQL probe. (The OpenAPI seeder
+        # in scanner.py fetches the same paths to seed the crawl; this
+        # check is the finding that says the spec is public at all.)
+        for spec_path in ("/openapi.json", "/swagger.json"):
+            url = urljoin(self.scanner.root, spec_path)
+            res = self.scanner._request("GET", url, quiet=True)
+            if res is None:
+                continue
+            if getattr(res, "status_code", 0) != 200:
+                continue
+            try:
+                payload = json.loads(getattr(res, "text", "") or "")
+            except (ValueError, TypeError):
+                continue
+            if not isinstance(payload, dict):
+                continue
+            field = None
+            for key in ("openapi", "swagger"):
+                if isinstance(payload.get(key), str):
+                    field = key
+                    break
+            if field is None:
+                continue
+            version = payload[field]
+            paths = payload.get("paths")
+            path_count = len(paths) if isinstance(paths, dict) else 0
+            self.add_finding(Finding(
+                id="API-001",
+                name="OpenAPI/Swagger Spec Exposed",
+                category="Information Disclosure",
+                severity=INFO,
+                confidence="High",
+                url=url,
+                evidence=(
+                    f"OpenAPI/Swagger spec is published at {spec_path}: "
+                    f"{field} {version} with {path_count} path(s)"
+                ),
+                impact="A published API spec documents the whole attack surface — every path, parameter and schema — letting an attacker map the API, including admin and undocumented operations, without any prior knowledge.",
+                remediation="Do not serve API specs from production, or gate /openapi.json and /swagger.json behind authentication so only trusted clients and developers can read them.",
+                cwe="CWE-200",
+            ))
 
     def _check_cors(self):
         import threading

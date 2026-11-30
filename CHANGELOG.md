@@ -3,6 +3,17 @@
 ## Unreleased
 
 ### Added
+- OpenAPI/Swagger spec exposure probe: `GeneralModule._check_openapi_exposure()`
+  now GETs /openapi.json and /swagger.json and flags a 200 whose body
+  parses as JSON carrying an "openapi" or "swagger" string field as one
+  INFO finding per live spec (API-001, CWE-200). The evidence names the
+  spec version and path count, so the analyst can see how much surface
+  is documented; a missing file, non-200 answer, non-JSON body, or JSON
+  without the field flags nothing. Non-passive only — it fetches URLs
+  outside the crawl, like the GraphQL probe. `tests/test_openapi_exposure.py`
+  covers the flag/no-flag cases, the both-specs case, the passive-mode
+  gate, and a live end-to-end run against a local fixture server.
+  Version 1.43.0 -> 1.44.0.
 - Sensitive values in query strings: `GeneralModule._check_sensitive_query_params()`
   now flags crawled URLs carrying a password, API key, secret, token or
   session id in the query string as one MEDIUM finding per (host,
