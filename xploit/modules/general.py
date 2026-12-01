@@ -575,6 +575,35 @@ class GeneralModule(BaseModule):
                         remediation="Set Strict-Transport-Security: max-age=31536000; includeSubDomains (and add preload once the policy is proven on all subdomains).",
                         cwe="CWE-319"
                     ))
+        # XSS-004: a root page that sends X-XSS-Protection: 0 has
+        # explicitly switched off the browser's reflected-XSS filter.
+        # The header is deprecated and its absence is the modern
+        # default, so a missing header flags nothing — only the
+        # explicit opt-out is a finding. A value of 1 (with or
+        # without mode=block / report=...) leaves the filter on and
+        # flags nothing; the first directive decides, so "0; ..." is
+        # still an opt-out. Not scheme-gated: the filter is off on
+        # HTTP and HTTPS alike.
+        xss_protection = headers.get("x-xss-protection")
+        if xss_protection is not None:
+            first_directive = xss_protection.split(";", 1)[0].strip().lower()
+            if first_directive == "0":
+                self.add_finding(Finding(
+                    id="XSS-004",
+                    name="X-XSS-Protection Disabled",
+                    category="Insecure HTTP Headers",
+                    severity=LOW,
+                    confidence="High",
+                    url=res.url,
+                    evidence=(
+                        "X-XSS-Protection: "
+                        f"{xss_protection[:200]!r} — the browser XSS "
+                        "filter is explicitly switched off"
+                    ),
+                    impact="With the XSS filter disabled the browser does not block reflected cross-site scripting payloads, so a reflected XSS flaw on this page reaches the user unmitigated.",
+                    remediation="Remove the X-XSS-Protection: 0 header, or send X-XSS-Protection: 1; mode=block; rely on Content-Security-Policy as the primary XSS mitigation.",
+                    cwe="CWE-693"
+                ))
         tech_header_ids = {
             "server": "INFO-SVR",
             "x-powered-by": "INFO-XPB",

@@ -344,6 +344,7 @@ Xploit detects **25+ vulnerability types** across OWASP Top 10 categories:
 | | **Cloud API Credentials** | AWS/Google/Stripe key patterns |
 | | **Email Addresses (PII)** | Bulk email exposure detection |
 | **Security Misconfiguration** | Missing CSP, HSTS, X-Frame-Options | Header validation |
+| | X-XSS-Protection explicitly disabled (`X-XSS-Protection: 0`) | Header value audit (XSS-004) |
 | | Inline scripts allowed without a CSP nonce | CSP directive + inline script analysis |
 | | Risky HTTP methods | OPTIONS request testing |
 | | HTTP TRACE method enabled (cross-site tracing) | TRACE request echo test |

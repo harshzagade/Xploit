@@ -3,6 +3,16 @@
 ## Unreleased
 
 ### Added
+- X-XSS-Protection disabled audit: `GeneralModule._check_headers()` now
+  flags a root page sending `X-XSS-Protection: 0` as one LOW finding
+  (XSS-004, CWE-693) — the site has explicitly switched off the
+  browser's reflected-XSS filter. A value of 1 (with or without
+  mode=block) flags nothing, and a missing header flags nothing since
+  the header is deprecated and its absence is the modern default; the
+  first directive decides, so "0; ..." still flags. Not scheme-gated.
+  `tests/test_xss_protection_disabled.py` covers the flag/no-flag
+  cases, the directive-with-extras case, and the HTTPS root.
+  Version 1.48.0 -> 1.49.0.
 - COOP/COEP/CORP missing-header checks: `GeneralModule._check_headers()`
   now flags a root page missing `Cross-Origin-Opener-Policy`
   (HDR-COOP), `Cross-Origin-Embedder-Policy` (HDR-COEP) or
