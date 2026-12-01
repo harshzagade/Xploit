@@ -3,6 +3,18 @@
 ## Unreleased
 
 ### Added
+- COOP/COEP/CORP missing-header checks: `GeneralModule._check_headers()`
+  now flags a root page missing `Cross-Origin-Opener-Policy`
+  (HDR-COOP), `Cross-Origin-Embedder-Policy` (HDR-COEP) or
+  `Cross-Origin-Resource-Policy` (HDR-CORP) as one INFO finding each
+  (CWE-693), mirroring the existing HDR-RP/HDR-PP checks. Each finding
+  carries its own impact text (shared browsing context group, blocked
+  cross-origin isolation, unguarded resource embedding). A present
+  header flags nothing, and the checks are independent of each other.
+  `tests/test_coop_coep_corp_headers.py` covers the flag/no-flag
+  cases, per-header independence, case-insensitive header names, and
+  the bare-root page alongside the established header findings.
+  Version 1.47.0 -> 1.48.0.
 - HSTS max-age audit: `GeneralModule._check_headers()` now flags an
   HTTPS root that sends Strict-Transport-Security with max-age under
   6 months (15552000 seconds) or without includeSubDomains as one LOW

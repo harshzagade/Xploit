@@ -472,6 +472,9 @@ class GeneralModule(BaseModule):
             "x-content-type-options": ("Missing X-Content-Type-Options", INFO, "CWE-16", "HDR-XCTO"),
             "referrer-policy": ("Missing Referrer-Policy", INFO, "CWE-200", "HDR-RP"),
             "permissions-policy": ("Missing Permissions-Policy", INFO, "CWE-693", "HDR-PP"),
+            "cross-origin-opener-policy": ("Missing Cross-Origin-Opener-Policy", INFO, "CWE-693", "HDR-COOP"),
+            "cross-origin-embedder-policy": ("Missing Cross-Origin-Embedder-Policy", INFO, "CWE-693", "HDR-COEP"),
+            "cross-origin-resource-policy": ("Missing Cross-Origin-Resource-Policy", INFO, "CWE-693", "HDR-CORP"),
         }
         if res.url.startswith("https://"):
             checks["strict-transport-security"] = ("Missing Strict-Transport-Security", LOW, "CWE-319", "HDR-HSTS")
@@ -489,6 +492,12 @@ class GeneralModule(BaseModule):
                 impact = "Without a Referrer-Policy the browser sends full URLs, including query strings that may carry tokens, as the Referer header to third parties."
             elif h == "permissions-policy":
                 impact = "Without a Permissions-Policy the page leaves powerful browser features (camera, microphone, geolocation) available to any embedded content by default."
+            elif h == "cross-origin-opener-policy":
+                impact = "Without a Cross-Origin-Opener-Policy the page shares its browsing context group with a cross-origin opener, leaving the window open to cross-origin attacks that read or manipulate it."
+            elif h == "cross-origin-embedder-policy":
+                impact = "Without a Cross-Origin-Embedder-Policy the page cannot make cross-origin resources opt in to loading, so cross-origin isolation (needed for SharedArrayBuffer and precise timers) cannot be enabled."
+            elif h == "cross-origin-resource-policy":
+                impact = "Without a Cross-Origin-Resource-Policy the server gives browsers no signal about which origins may load this resource, so other sites can embed it and probe it cross-origin."
             else:
                 impact = "Reduced client-side security."
             self.add_finding(Finding(
