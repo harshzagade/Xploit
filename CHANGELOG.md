@@ -3,6 +3,17 @@
 ## Unreleased
 
 ### Added
+- Referrer-Policy unsafe value audit: `GeneralModule._check_headers()` now
+  flags a root page whose effective Referrer-Policy is `unsafe-url` as one
+  LOW finding (RP-002, CWE-200) — the full URL, query string included, is
+  sent as the Referer header to any origin. The header takes a
+  comma-separated fallback list and the browser uses the last token it
+  recognizes, so "no-referrer, unsafe-url" flags while "unsafe-url,
+  no-referrer" does not, and a value with no recognized token flags
+  nothing. A missing header stays HDR-RP's case. Not scheme-gated.
+  `tests/test_referrer_policy_unsafe.py` covers the flag/no-flag cases,
+  the fallback-list order cases, case-insensitivity, and the HTTPS root.
+  Version 1.49.0 -> 1.50.0.
 - X-XSS-Protection disabled audit: `GeneralModule._check_headers()` now
   flags a root page sending `X-XSS-Protection: 0` as one LOW finding
   (XSS-004, CWE-693) — the site has explicitly switched off the

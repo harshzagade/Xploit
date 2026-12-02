@@ -604,6 +604,48 @@ class GeneralModule(BaseModule):
                     remediation="Remove the X-XSS-Protection: 0 header, or send X-XSS-Protection: 1; mode=block; rely on Content-Security-Policy as the primary XSS mitigation.",
                     cwe="CWE-693"
                 ))
+        # RP-002: a root page whose effective Referrer-Policy is
+        # unsafe-url sends the full URL — query string included — as
+        # the Referer header to any origin, leaking tokens and session
+        # ids that live in URLs. The header takes a comma-separated
+        # fallback list and the browser uses the last token it
+        # recognizes, so the effective policy is the last known token:
+        # "unsafe-url, no-referrer" is safe (no-referrer wins) while
+        # "no-referrer, unsafe-url" is not. A value with no known
+        # token flags nothing — the effective policy cannot be
+        # determined. Not scheme-gated: the leak happens on HTTP and
+        # HTTPS alike. A missing header is HDR-RP's case, not this one.
+        referrer_policy = headers.get("referrer-policy")
+        if referrer_policy is not None:
+            known_policies = {
+                "no-referrer", "no-referrer-when-downgrade", "origin",
+                "origin-when-cross-origin", "same-origin",
+                "strict-origin", "strict-origin-when-cross-origin",
+                "unsafe-url",
+            }
+            tokens = [t.strip().lower()
+                      for t in referrer_policy.split(",")]
+            effective = next(
+                (t for t in reversed(tokens) if t in known_policies),
+                None)
+            if effective == "unsafe-url":
+                self.add_finding(Finding(
+                    id="RP-002",
+                    name="Unsafe Referrer-Policy",
+                    category="Insecure HTTP Headers",
+                    severity=LOW,
+                    confidence="High",
+                    url=res.url,
+                    evidence=(
+                        "Referrer-Policy: "
+                        f"{referrer_policy[:200]!r} — the effective "
+                        "policy is unsafe-url, so the full URL is sent "
+                        "as the Referer header"
+                    ),
+                    impact="With unsafe-url the browser sends the complete URL, including any query string carrying tokens or session identifiers, as the Referer header to every origin the page links to, leaking sensitive values into third-party logs.",
+                    remediation="Set Referrer-Policy: strict-origin-when-cross-origin (or no-referrer) so only the origin, never the full URL, is sent as the referrer.",
+                    cwe="CWE-200"
+                ))
         tech_header_ids = {
             "server": "INFO-SVR",
             "x-powered-by": "INFO-XPB",
