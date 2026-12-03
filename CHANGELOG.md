@@ -3,6 +3,18 @@
 ## Unreleased
 
 ### Added
+- Permissions-Policy wildcard audit: `GeneralModule._check_headers()` now
+  flags a root page whose Permissions-Policy grants `camera`, `microphone`
+  or `geolocation` to any origin (`*`) as one LOW finding (PP-002,
+  CWE-693) — any embedded document can then use those features without
+  restriction. The allowlist is parsed in both forms (parenthesized
+  `camera=(self *)` and the bare legacy `camera=*`); empty allowlists
+  (`camera=()`) and origin-restricted ones (`camera=(self)`) flag nothing,
+  a wildcard on another feature (e.g. `payment=*`) flags nothing, and a
+  missing header stays HDR-PP's case. Not scheme-gated.
+  `tests/test_permissions_policy_wildcard.py` covers the flag/no-flag
+  cases, the multi-feature collapse to one finding, case-insensitivity,
+  and the HTTPS root. Version 1.50.0 -> 1.51.0.
 - Referrer-Policy unsafe value audit: `GeneralModule._check_headers()` now
   flags a root page whose effective Referrer-Policy is `unsafe-url` as one
   LOW finding (RP-002, CWE-200) — the full URL, query string included, is

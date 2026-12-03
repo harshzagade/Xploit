@@ -646,6 +646,51 @@ class GeneralModule(BaseModule):
                     remediation="Set Referrer-Policy: strict-origin-when-cross-origin (or no-referrer) so only the origin, never the full URL, is sent as the referrer.",
                     cwe="CWE-200"
                 ))
+        # PP-002: a root page whose Permissions-Policy grants
+        # camera, microphone or geolocation to any origin ("*")
+        # hands those powerful features to every embedded document.
+        # The allowlist is a parenthesized token list
+        # (camera=(self "https://example.com")) or the bare legacy
+        # form (camera=*); a "*" token in either form is a wildcard
+        # grant. Empty allowlists (camera=()) and origin-restricted
+        # ones (camera=(self)) flag nothing, and a missing header
+        # is HDR-PP's case, not this one. Not scheme-gated: the
+        # grant applies on HTTP and HTTPS alike.
+        permissions_policy = headers.get("permissions-policy")
+        if permissions_policy is not None:
+            wildcard_features = []
+            for directive in permissions_policy.split(","):
+                if "=" not in directive:
+                    continue
+                feature, allowlist = directive.split("=", 1)
+                feature = feature.strip().lower()
+                if feature not in {"camera", "microphone", "geolocation"}:
+                    continue
+                allowlist = allowlist.strip()
+                if allowlist.startswith("(") and allowlist.endswith(")"):
+                    tokens = allowlist[1:-1].split()
+                else:
+                    tokens = [allowlist]
+                if "*" in tokens:
+                    wildcard_features.append(feature)
+            if wildcard_features:
+                self.add_finding(Finding(
+                    id="PP-002",
+                    name="Permissions-Policy Grants Sensitive Features to Any Origin",
+                    category="Insecure HTTP Headers",
+                    severity=LOW,
+                    confidence="High",
+                    url=res.url,
+                    evidence=(
+                        "Permissions-Policy: "
+                        f"{permissions_policy[:200]!r} — "
+                        + ", ".join(wildcard_features)
+                        + " granted to * (any origin)"
+                    ),
+                    impact="With a wildcard grant any embedded document can use the camera, microphone or geolocation without restriction, so a compromised or malicious third-party frame on this page can capture audio, video or precise location from the visitor.",
+                    remediation="Restrict each sensitive feature to the origins that need it, e.g. Permissions-Policy: camera=(self), microphone=(), geolocation=(self), and use () for features the page never needs.",
+                    cwe="CWE-693"
+                ))
         tech_header_ids = {
             "server": "INFO-SVR",
             "x-powered-by": "INFO-XPB",
