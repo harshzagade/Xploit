@@ -39,6 +39,9 @@ class ExposureModule(BaseModule):
         # it its own ENV-001 finding (CWE-540) once at least two distinct
         # assignments are present.
         "/.env": (r"(?m)^[ \t]*(?:export[ \t]+)?[A-Za-z_][A-Za-z0-9_]*\s*=", "Environment File Exposure"),
+        # /.git/config is matched by the [core] section header, not by the
+        # keyword pattern: see _check_sensitive_target, which gives it its
+        # own GIT-002 finding (CWE-540) once a [core] section is present.
         "/.git/config": (r"(?i)(\[core\]|\[remote )", "Git Repository Metadata Exposure"),
         "/.git/HEAD": (r"(?i)\Aref:", "Git HEAD Disclosure"),
         "/.svn/entries": (r"(?i)svn:", "Subversion Metadata Exposure"),
@@ -299,6 +302,35 @@ class ExposureModule(BaseModule):
                 remediation="Remove .env from the web root, block it at the server, and rotate every secret it contained.",
                 cwe="CWE-540",
             ))
+            return
+
+        if path == "/.git/config":
+            # /.git/config gets its own finding (GIT-002, CWE-540): a real
+            # git config file carries a [core] section, so require the
+            # section header at the start of a line — a page that merely
+            # mentions "[core]" in prose flags nothing, and a config with
+            # only [remote] sections (no [core]) is not a real config
+            # file. Evidence names the remote names only, never the
+            # remote URLs — they may carry credentials.
+            if re.search(r"(?mi)^[ \t]*\[core\]", body):
+                remotes = sorted(set(re.findall(
+                    r'(?mi)^[ \t]*\[remote\s+"([^"]+)"\]', body)))
+                evidence = "Accessible /.git/config contains a [core] section"
+                if remotes:
+                    evidence += f" (remotes: {', '.join(remotes)})"
+                evidence += "."
+                self.add_finding(Finding(
+                    id="GIT-002",
+                    name="Git Config Exposure",
+                    category="Sensitive Data Exposure",
+                    severity=HIGH,
+                    confidence="High",
+                    url=target,
+                    evidence=evidence,
+                    impact="A leaked .git/config may expose the remote URL and repo layout even when /.git/HEAD is blocked.",
+                    remediation="Remove .git from the web root, block .git paths at the server, and rotate any exposed credentials.",
+                    cwe="CWE-540",
+                ))
             return
 
         if re.search(pattern, body):

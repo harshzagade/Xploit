@@ -3,6 +3,16 @@
 ## Unreleased
 
 ### Added
+- Git config exposure probe: `ExposureModule._check_sensitive_files()` now
+  flags an accessible /.git/config whose body contains a `[core]` section
+  header at the start of a line as its own HIGH finding (GIT-002,
+  CWE-540) — the config leaks the remote URL and repo layout even when
+  /.git/HEAD is blocked. The evidence names the remote names only, never
+  the remote URLs (they may carry credentials); a body with only
+  [remote] sections, or a page that merely mentions "[core]" in prose,
+  flags nothing. `tests/test_sensitive_files.py` covers the flag/no-flag
+  cases, the evidence redaction, case-insensitivity, and the passive-mode
+  gate. Version 1.51.0 -> 1.52.0.
 - Permissions-Policy wildcard audit: `GeneralModule._check_headers()` now
   flags a root page whose Permissions-Policy grants `camera`, `microphone`
   or `geolocation` to any origin (`*`) as one LOW finding (PP-002,

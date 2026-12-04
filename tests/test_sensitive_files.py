@@ -8,8 +8,11 @@ The /.env probe is stricter still: a real .env file is KEY=value
 lines, so it needs at least two distinct assignments and gets its own
 finding (ENV-001, CWE-540) — a page that merely mentions "secret" or
 "token" in prose flags nothing, and the evidence names keys, never
-values. A soft-404 baseline guards against apps that answer 200 for
-every path.
+values. The /.git/config probe likewise gets its own finding
+(GIT-002, CWE-540): a real git config file carries a [core] section,
+so the header must sit at the start of a line, and the evidence names
+remote names, never remote URLs. A soft-404 baseline guards against
+apps that answer 200 for every path.
 """
 from __future__ import annotations
 
@@ -93,6 +96,12 @@ def _run_env_file(scanner: FakeScanner):
     return [f for f in scanner.findings if f.id == "ENV-001"]
 
 
+def _run_git_config(scanner: FakeScanner):
+    module = ExposureModule(scanner)
+    module._check_sensitive_files()
+    return [f for f in scanner.findings if f.id == "GIT-002"]
+
+
 class TestSensitiveFiles:
     def test_git_head_exposed_flags_high(self):
         scanner = FakeScanner(responses={
@@ -154,14 +163,66 @@ class TestSensitiveFiles:
 
     def test_other_sensitive_files_still_probed(self):
         # The table edit touched only the .git/HEAD row: /.git/config
-        # still flags as DATA-001.
+        # now flags as GIT-002, not DATA-001.
         scanner = FakeScanner(responses={
             "/.git/config": Resp("[core]\n\trepositoryformatversion = 0\n",
                                  status_code=200),
         })
-        findings = _run_sensitive_files(scanner)
+        findings = _run_git_config(scanner)
         assert len(findings) == 1
-        assert findings[0].name == "Git Repository Metadata Exposure"
+        assert findings[0].name == "Git Config Exposure"
+        assert _run_sensitive_files(scanner) == []
+
+    def test_git_config_exposure_flags_git_002(self):
+        scanner = FakeScanner(responses={
+            "/.git/config": Resp(
+                "[core]\n\trepositoryformatversion = 0\n"
+                "[remote \"origin\"]\n"
+                "\turl = https://user:pass@github.com/org/repo.git\n",
+                status_code=200),
+        })
+        findings = _run_git_config(scanner)
+        assert len(findings) == 1
+        assert findings[0].severity == HIGH
+        assert findings[0].name == "Git Config Exposure"
+        assert findings[0].category == "Sensitive Data Exposure"
+        assert findings[0].cwe == "CWE-540"
+        assert findings[0].url.endswith("/.git/config")
+        # Evidence names the remote, never the URL: the report must
+        # not reproduce the leak it flags.
+        assert "origin" in findings[0].evidence
+        assert "user:pass" not in findings[0].evidence
+        assert "github.com" not in findings[0].evidence
+        # And it is GIT-002, not the generic DATA-001.
+        assert _run_sensitive_files(scanner) == []
+
+    def test_git_config_no_core_section_does_not_flag(self):
+        # A body with only [remote] sections and no [core] is not a
+        # real git config file.
+        scanner = FakeScanner(responses={
+            "/.git/config": Resp(
+                "[remote \"origin\"]\n"
+                "\turl = https://github.com/org/repo.git\n",
+                status_code=200),
+        })
+        assert _run_git_config(scanner) == []
+
+    def test_git_config_prose_mention_does_not_flag(self):
+        # "[core]" mentioned mid-line in prose is not a config file.
+        scanner = FakeScanner(responses={
+            "/.git/config": Resp(
+                "This page explains how the [core] section of a git "
+                "config file works.\n",
+                status_code=200),
+        })
+        assert _run_git_config(scanner) == []
+
+    def test_git_config_core_header_case_insensitive(self):
+        scanner = FakeScanner(responses={
+            "/.git/config": Resp("[CORE]\n\trepositoryformatversion = 0\n",
+                                 status_code=200),
+        })
+        assert len(_run_git_config(scanner)) == 1
 
     def test_env_file_flags_env_001(self):
         scanner = FakeScanner(responses={
@@ -234,6 +295,8 @@ class TestSensitiveFiles:
             "/.git/HEAD": Resp("ref: refs/heads/main\n", status_code=200),
             "/.env": Resp("DB_PASSWORD=hunter2\nAPP_KEY=base64:abc\n",
                           status_code=200),
+            "/.git/config": Resp("[core]\n\trepositoryformatversion = 0\n",
+                                 status_code=200),
         })
         scanner.mode = "passive"
         scanner.pages = {}
@@ -241,8 +304,10 @@ class TestSensitiveFiles:
         ExposureModule(scanner).run()
         assert "/.git/HEAD" not in scanner.probe_paths
         assert "/.env" not in scanner.probe_paths
+        assert "/.git/config" not in scanner.probe_paths
         assert [f for f in scanner.findings if f.id == "DATA-001"] == []
         assert [f for f in scanner.findings if f.id == "ENV-001"] == []
+        assert [f for f in scanner.findings if f.id == "GIT-002"] == []
 
     def test_check_runs_in_active_mode_via_run(self):
         scanner = FakeScanner(responses={
