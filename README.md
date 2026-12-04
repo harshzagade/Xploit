@@ -344,6 +344,7 @@ Xploit detects **25+ vulnerability types** across OWASP Top 10 categories:
 | | **Private Keys** | RSA/EC/PGP key patterns |
 | | **Database Connection Strings** | Connection string patterns |
 | | **Cloud API Credentials** | AWS/Google/Stripe key patterns |
+| | **Unsigned JWT (alg none) in page source** | JWT header decode (SENSDATA-010) |
 | | **Email Addresses (PII)** | Bulk email exposure detection |
 | **Security Misconfiguration** | Missing CSP, HSTS, X-Frame-Options | Header validation |
 | | X-XSS-Protection explicitly disabled (`X-XSS-Protection: 0`) | Header value audit (XSS-004) |

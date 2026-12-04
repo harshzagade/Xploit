@@ -3,6 +3,29 @@
 ## Unreleased
 
 ### Added
+- Unsigned JWT detection: `SensitiveDataModule._check_response()` now inspects
+  JWT-shaped tokens in page source for an unsigned (`alg: none`) header and
+  fires a second finding, SENSDATA-010 (HIGH, CWE-327), when the first
+  segment base64url-decodes to a JSON object whose `alg` value equals `"none"`
+  (case-insensitive — the RFC is case-sensitive but libraries that fail open are
+  not, so both `"None"` and `"NONE"` count; a non-string `alg` is skipped, never
+  crashed on). The check scans with its own pattern, not SENSDATA-008's:
+  canonical alg=none tokens carry an EMPTY signature segment
+  (`header.payload.`), which JWT_PATTERN never matches since it needs 10+
+  chars per segment. A module-level helper `_decode_jwt_header(token)` does
+  the decode and returns `None` on any malformed input, so bad base64,
+  non-JSON, or non-object headers never raise. The evidence names the
+  algorithm only — no fragment of the token appears in the report. At most
+  one SENSDATA-010 fires per page (break after the first unsigned token).
+  `import base64` and `import json` added at the top of `sensitive_data.py`.
+  New file `tests/test_unsigned_jwt.py` covers: empty-signature unsigned JWT
+  flags SENSDATA-010 (and not SENSDATA-008, whose pattern needs three full
+  segments); an unsigned JWT with a dummy signature flags both findings;
+  signed HS256 JWT flags SENSDATA-008 but not SENSDATA-010; malformed header
+  segment flags SENSDATA-008 but not SENSDATA-010 and does not raise; a
+  non-string `alg` does not raise; page with no JWT flags neither;
+  `_decode_jwt_header` unit tests (valid header returns the dict; garbage
+  returns None). Version 1.53.0 -> 1.54.0.
 - .DS_Store exposure probe: `ExposureModule._check_sensitive_files()` now
   gives /.DS_Store its own finding (DS-001, LOW, CWE-200) instead of the
   generic DATA-001. A real .DS_Store file starts with the 8-byte Bud1 magic

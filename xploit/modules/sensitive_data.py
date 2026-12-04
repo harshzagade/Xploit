@@ -1,7 +1,43 @@
 from __future__ import annotations
+import base64
+import json
 import re
 from .base import BaseModule
 from ..scanner import Finding, HIGH, MEDIUM, LOW
+
+
+def _decode_jwt_header(token: str) -> "dict | None":
+    """Base64url-decode and JSON-parse the first segment of a JWT.
+
+    Returns the header dict, or None when the segment does not decode to a
+    JSON object.  Malformed input (bad base64, non-JSON, non-object) always
+    returns None — callers must never catch exceptions from this helper.
+    """
+    try:
+        header_seg = token.split(".", 1)[0]
+        # Base64url uses - and _ instead of + and /; pad to a multiple of 4
+        # so the stdlib decoder accepts it without raising binascii.Error.
+        padded = header_seg + "=" * (-len(header_seg) % 4)
+        decoded = base64.b64decode(
+            padded.replace("-", "+").replace("_", "/")
+        )
+        obj = json.loads(decoded)
+        if not isinstance(obj, dict):
+            return None
+        return obj
+    except Exception:
+        return None
+
+
+# JWT-shaped candidates for the alg=none check. JWT_PATTERN requires 10+
+# chars in every segment, so it never matches the canonical unsigned form
+# (header.payload. with an empty signature) — this pattern allows the
+# third segment to be empty, and the trailing lookahead keeps a short
+# trailing run (e.g. header.payload.abc) from matching as a token.
+_JWT_UNSIGNED_CANDIDATE_RE = re.compile(
+    r'\beyJ[A-Za-z0-9+/=_\-]{10,}\.[A-Za-z0-9+/=_\-]{10,}\.(?:[A-Za-z0-9+/=_\-]{10,})?(?![A-Za-z0-9+/=_\-])'
+)
+
 
 class SensitiveDataModule(BaseModule):
     """Detects sensitive data exposure in responses"""
@@ -220,6 +256,43 @@ class SensitiveDataModule(BaseModule):
                 remediation="Never embed tokens in page source. Deliver session tokens only via Set-Cookie with HttpOnly.",
                 cwe="CWE-522"
             ))
+
+        # Check each JWT-shaped token in the page for an unsigned header.
+        # This scans with its own pattern, not jwt_matches: canonical
+        # alg=none tokens carry an EMPTY signature segment, which
+        # JWT_PATTERN never matches. Libraries that fail open on alg=none
+        # accept a crafted token with any payload and no valid signature,
+        # allowing full identity forgery. Compare case-insensitively: the
+        # JWT spec says "none" lowercase, but vulnerable libraries often
+        # accept "None" or "NONE" too — and a non-string alg value must
+        # never raise, so the type is checked before .lower().
+        for token in _JWT_UNSIGNED_CANDIDATE_RE.findall(text):
+            header = _decode_jwt_header(token)
+            if header is None:
+                continue
+            alg = header.get("alg")
+            if isinstance(alg, str) and alg.lower() == "none":
+                self.add_finding(Finding(
+                    id="SENSDATA-010",
+                    name="Unsigned JWT Token in Page Source",
+                    category="Sensitive Data Exposure",
+                    severity=HIGH,
+                    confidence="High",
+                    url=url,
+                    evidence='JWT with alg "none" (unsigned) found in response (token redacted)',
+                    impact=(
+                        "An unsigned JWT is accepted by any library that fails open on "
+                        'alg "none", allowing an attacker to forge arbitrary claims '
+                        "(subject, roles, expiry) with no cryptographic material."
+                    ),
+                    remediation=(
+                        'Reject alg "none" in every JWT validation path and require a '
+                        "signed algorithm (HS256, RS256, ES256). Never embed tokens in "
+                        "page source."
+                    ),
+                    cwe="CWE-327",
+                ))
+                break  # At most one SENSDATA-010 per page
 
         # Check for internal IP addresses leaking in page source
         ip_matches = self.INTERNAL_IP_PATTERN.findall(text)
