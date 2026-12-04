@@ -3,6 +3,20 @@
 ## Unreleased
 
 ### Added
+- .DS_Store exposure probe: `ExposureModule._check_sensitive_files()` now
+  gives /.DS_Store its own finding (DS-001, LOW, CWE-200) instead of the
+  generic DATA-001. A real .DS_Store file starts with the 8-byte Bud1 magic
+  header (`00 00 00 01 42 75 64 31`), so the probe checks
+  `response.content[:8]` (bytes, not text) against that exact sequence —
+  the old pattern's `\x00\x00\x00` alternative would have matched any page
+  containing three NUL bytes, and a body where "Bud1" appears mid-file does
+  not start with the magic. The DS-001 branch returns before the generic
+  DATA-001 fall-through so a .DS_Store response never produces both.
+  Evidence states the Bud1 magic was present; impact names directory-content
+  and filename disclosure; remediation covers both removing the file and
+  blocking it at the server. `tests/test_sensitive_files.py` covers the
+  flag/no-flag cases (magic at start, mid-body Bud1, empty/short body, 404,
+  plain-text mention) and the passive-mode gate. Version 1.52.0 -> 1.53.0.
 - Git config exposure probe: `ExposureModule._check_sensitive_files()` now
   flags an accessible /.git/config whose body contains a `[core]` section
   header at the start of a line as its own HIGH finding (GIT-002,

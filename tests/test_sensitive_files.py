@@ -1,4 +1,4 @@
-"""Sensitive-file exposure probe: files such as /.git/HEAD, /.env or
+"""Sensitive-file and /.DS_Store exposure probes: files such as /.git/HEAD, /.env or
 /.git/config that answer 200 with tell-tale content are flagged as one
 HIGH finding each (DATA-001, CWE-200). The .git/HEAD probe uses the
 real uppercase path — a lowercase /.git/head misses the file on
@@ -12,7 +12,10 @@ values. The /.git/config probe likewise gets its own finding
 (GIT-002, CWE-540): a real git config file carries a [core] section,
 so the header must sit at the start of a line, and the evidence names
 remote names, never remote URLs. A soft-404 baseline guards against
-apps that answer 200 for every path.
+apps that answer 200 for every path. The /.DS_Store probe gets its own
+finding (DS-001, LOW, CWE-200): a real .DS_Store file starts with the
+8-byte Bud1 magic header; a body where "Bud1" appears mid-file, or
+any body that does not begin with the exact magic, flags nothing.
 """
 from __future__ import annotations
 
@@ -22,7 +25,7 @@ from types import SimpleNamespace
 from urllib.parse import urlparse
 
 from xploit.modules.exposure import ExposureModule
-from xploit.scanner import HIGH
+from xploit.scanner import HIGH, LOW
 
 
 class Resp:
@@ -100,6 +103,15 @@ def _run_git_config(scanner: FakeScanner):
     module = ExposureModule(scanner)
     module._check_sensitive_files()
     return [f for f in scanner.findings if f.id == "GIT-002"]
+
+
+def _run_ds_store(scanner: FakeScanner):
+    module = ExposureModule(scanner)
+    module._check_sensitive_files()
+    return [f for f in scanner.findings if f.id == "DS-001"]
+
+
+_DS_MAGIC = "\x00\x00\x00\x01Bud1"
 
 
 class TestSensitiveFiles:
@@ -308,6 +320,95 @@ class TestSensitiveFiles:
         assert [f for f in scanner.findings if f.id == "DATA-001"] == []
         assert [f for f in scanner.findings if f.id == "ENV-001"] == []
         assert [f for f in scanner.findings if f.id == "GIT-002"] == []
+
+    # ------------------------------------------------------------------ #
+    # DS-001 — /.DS_Store Bud1 magic detection                            #
+    # ------------------------------------------------------------------ #
+
+    def test_ds_store_magic_start_flags_ds_001(self):
+        # A body that starts with the Bud1 magic must flag exactly one
+        # DS-001 LOW finding with CWE-200 and a URL ending in /.DS_Store.
+        scanner = FakeScanner(responses={
+            "/.DS_Store": Resp(_DS_MAGIC + "rest of file", status_code=200),
+        })
+        findings = _run_ds_store(scanner)
+        assert len(findings) == 1
+        f = findings[0]
+        assert f.severity == LOW
+        assert f.cwe == "CWE-200"
+        assert f.url.endswith("/.DS_Store")
+        assert f.id == "DS-001"
+        assert f.name == ".DS_Store File Exposure"
+
+    def test_ds_store_magic_start_does_not_flag_data_001(self):
+        # The DS-001 branch returns early: a valid .DS_Store response
+        # must never also produce a DATA-001 finding.
+        scanner = FakeScanner(responses={
+            "/.DS_Store": Resp(_DS_MAGIC + "rest of file", status_code=200),
+        })
+        module = ExposureModule(scanner)
+        module._check_sensitive_files()
+        assert [f for f in scanner.findings if f.id == "DATA-001"] == []
+        assert len([f for f in scanner.findings if f.id == "DS-001"]) == 1
+
+    def test_ds_store_bud1_mid_body_does_not_flag(self):
+        # "Bud1" appearing mid-file (not at byte 0) is not a .DS_Store
+        # magic header — the file has not started with the magic bytes.
+        scanner = FakeScanner(responses={
+            "/.DS_Store": Resp("some preamble\x00\x00\x00\x01Bud1rest",
+                               status_code=200),
+        })
+        assert _run_ds_store(scanner) == []
+
+    def test_ds_store_empty_body_does_not_flag(self):
+        # A 200 with an empty body has no magic bytes; must not flag.
+        scanner = FakeScanner(responses={
+            "/.DS_Store": Resp("", status_code=200),
+        })
+        assert _run_ds_store(scanner) == []
+
+    def test_ds_store_short_body_does_not_flag(self):
+        # A body shorter than 8 bytes cannot start with the full magic.
+        scanner = FakeScanner(responses={
+            "/.DS_Store": Resp("\x00\x00\x00\x01", status_code=200),
+        })
+        assert _run_ds_store(scanner) == []
+
+    def test_ds_store_404_does_not_flag(self):
+        # A non-200 response is dropped before the DS-001 branch.
+        scanner = FakeScanner(responses={
+            "/.DS_Store": Resp(_DS_MAGIC + "rest", status_code=404),
+        })
+        assert _run_ds_store(scanner) == []
+
+    def test_ds_store_plain_text_mention_does_not_flag(self):
+        # A page that merely mentions ".DS_Store" in HTML prose is not
+        # a Finder metadata file and must not flag.
+        scanner = FakeScanner(responses={
+            "/.DS_Store": Resp(
+                "<html><body>Block access to .DS_Store files.</body></html>",
+                status_code=200,
+            ),
+        })
+        assert _run_ds_store(scanner) == []
+
+    def test_check_does_not_run_in_passive_mode_includes_ds_store(self):
+        # Extend the existing passive-mode gate: /.DS_Store must not be
+        # probed in passive mode and no DS-001 finding may appear.
+        scanner = FakeScanner(responses={
+            "/.git/HEAD": Resp("ref: refs/heads/main\n", status_code=200),
+            "/.env": Resp("DB_PASSWORD=hunter2\nAPP_KEY=base64:abc\n",
+                          status_code=200),
+            "/.git/config": Resp("[core]\n\trepositoryformatversion = 0\n",
+                                 status_code=200),
+            "/.DS_Store": Resp(_DS_MAGIC + "rest of file", status_code=200),
+        })
+        scanner.mode = "passive"
+        scanner.pages = {}
+        scanner.forms = []
+        ExposureModule(scanner).run()
+        assert "/.DS_Store" not in scanner.probe_paths
+        assert [f for f in scanner.findings if f.id == "DS-001"] == []
 
     def test_check_runs_in_active_mode_via_run(self):
         scanner = FakeScanner(responses={

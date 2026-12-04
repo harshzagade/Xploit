@@ -49,6 +49,10 @@ class ExposureModule(BaseModule):
         "/.htaccess": (r"(?i)(RewriteEngine|AuthType)", "Apache Config Disclosure"),
         "/.ssh/id_rsa": (r"(?i)PRIVATE KEY", "SSH Private Key Disclosure"),
         "/.bash_history": (r"(?i)(cd|ls|curl|mysql)", "Shell History Disclosure"),
+        # /.DS_Store is matched by the Bud1 magic bytes at the start of the
+        # file, not by the loose pattern here: see _check_sensitive_target,
+        # which gives it its own DS-001 finding (CWE-200) when the response
+        # body starts with the 00 00 00 01 42 75 64 31 header.
         "/.DS_Store": (r"(?s)\x00\x00\x00\x01\x42\x75\x64\x31|Bud1|\x00\x00\x00", "macOS Desktop Metadata Disclosure"),
         "/wp-config.php": (r"(?i)(DB_NAME|DB_PASSWORD|AUTH_KEY|SECURE_AUTH_KEY)", "WordPress Config Exposure"),
         "/config.php": (r"(?i)(\$config|database|db_password|secret)", "Application Config Exposure"),
@@ -330,6 +334,29 @@ class ExposureModule(BaseModule):
                     impact="A leaked .git/config may expose the remote URL and repo layout even when /.git/HEAD is blocked.",
                     remediation="Remove .git from the web root, block .git paths at the server, and rotate any exposed credentials.",
                     cwe="CWE-540",
+                ))
+            return
+
+        if path == "/.DS_Store":
+            # /.DS_Store gets its own finding (DS-001, CWE-200): a real
+            # .DS_Store file starts with the 8-byte Bud1 magic header
+            # (00 00 00 01 42 75 64 31). The old pattern's \x00\x00\x00
+            # alternative matches any page containing three NUL bytes,
+            # which would fire on binary assets unrelated to Finder
+            # metadata. Use response.content (bytes) so encoding
+            # variations in response.text cannot mask the magic.
+            if response.content[:8] == b"\x00\x00\x00\x01\x42\x75\x64\x31":
+                self.add_finding(Finding(
+                    id="DS-001",
+                    name=".DS_Store File Exposure",
+                    category="Sensitive Data Exposure",
+                    severity=LOW,
+                    confidence="High",
+                    url=target,
+                    evidence="Accessible /.DS_Store starts with the Bud1 magic — a macOS Finder metadata file.",
+                    impact="A leaked .DS_Store file discloses directory contents and filenames from the developer's workstation, aiding targeted path enumeration.",
+                    remediation="Remove .DS_Store files from the web root, add them to .gitignore, and block access at the server (e.g. deny all in Nginx/Apache location rules).",
+                    cwe="CWE-200",
                 ))
             return
 
