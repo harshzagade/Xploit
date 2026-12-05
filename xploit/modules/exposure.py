@@ -84,6 +84,9 @@ class ExposureModule(BaseModule):
             self._check_idor_indicators()
             self._check_sensitive_files()
             self._check_debug_endpoints()
+            # Backup-file probes fire GET requests against per-page paths,
+            # so they must never run in passive mode either.
+            self._check_backup_files()
 
     def _check_observed_directory_listing(self) -> None:
         for url, response in self.scanner.pages.items():
@@ -373,6 +376,86 @@ class ExposureModule(BaseModule):
                 remediation="Remove the file from the web root, block sensitive paths at the server, and rotate any exposed secrets.",
                 cwe="CWE-200",
             ))
+
+    def _check_backup_files(self) -> None:
+        # For each crawled page, probe the three common editor/backup variants
+        # of its path (.bak, ~, .old).  These copies are often left in the
+        # web root accidentally and can expose source code, credentials, or
+        # configuration that the live page never reveals in rendered form.
+        #
+        # A fresh soft-404 baseline is taken here (not shared with
+        # _check_sensitive_files) so this method can be called independently
+        # and so its baseline path is unrelated to the sensitive-file probes.
+        baseline_path = f"/xploit-random-{secrets.token_hex(16)}.html"
+        baseline_target = self._root_url(baseline_path)
+        baseline_res = self.scanner._request("GET", baseline_target, allow_redirects=False)
+        baseline_len = (
+            len(baseline_res.text)
+            if baseline_res and baseline_res.status_code == 200
+            else -1
+        )
+
+        probe_targets = []
+        seen_paths: set[str] = set()
+        for page_url in self.scanner.pages:
+            parsed = urlparse(page_url)
+            path = parsed.path  # strip query string and fragment
+
+            # Directory URLs have no file to back up; skip empty paths too.
+            if not path or path.endswith("/"):
+                continue
+
+            # Several crawled URLs can share one path (?id=1 vs ?id=2);
+            # probe each backup variant once.
+            if path in seen_paths:
+                continue
+            seen_paths.add(path)
+
+            for suffix in (".bak", "~", ".old"):
+                backup_path = path + suffix
+                backup_url = self._root_url(backup_path)
+                if not self.scanner._in_scope(backup_url):
+                    continue
+                probe_targets.append((backup_url, path, backup_path, baseline_len))
+
+        self.scanner.map_probes(self._check_backup_target, probe_targets)
+
+    def _check_backup_target(self, item) -> None:
+        backup_url, original_path, backup_path, baseline_len = item
+        response = self._probe_file(backup_url)
+        if response is None or response.status_code != 200:
+            return
+
+        # Soft-404 guard: an app that serves a generic 200 page for every path
+        # would otherwise flood the report with false positives.  Use the same
+        # 500-byte tolerance as _check_sensitive_files.
+        if baseline_len > 0 and abs(len(response.text) - baseline_len) < 500:
+            return
+
+        # Evidence names the backup path and the page it was derived from so
+        # the analyst can correlate the finding without reading the body — the
+        # body is never reproduced to avoid echoing credentials or source.
+        self.add_finding(Finding(
+            id="BAK-001",
+            name="Backup File Exposure",
+            category="Sensitive Data Exposure",
+            severity=MEDIUM,
+            confidence="High",
+            url=backup_url,
+            evidence=(
+                f"Accessible backup copy {backup_path} of crawled page "
+                f"{original_path}."
+            ),
+            impact=(
+                "Editor and backup copies of live pages can leak source code, "
+                "credentials, or configuration that the rendered page never exposes."
+            ),
+            remediation=(
+                "Remove backup files from the web root and block .bak, ~, and "
+                ".old suffixes at the server or reverse proxy."
+            ),
+            cwe="CWE-540",
+        ))
 
     def _check_debug_endpoints(self) -> None:
         # Similar logic for debug endpoints

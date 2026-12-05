@@ -3,6 +3,27 @@
 ## Unreleased
 
 ### Added
+- Backup-file probe: `ExposureModule._check_backup_files()` probes `.bak`, `~`
+  and `.old` variants of every crawled page path and flags a 200 response as
+  BAK-001 (MEDIUM, CWE-540, "Backup File Exposure").  Editor and backup copies
+  of live pages can leak source code, credentials, or configuration that the
+  rendered page never exposes.  The method strips the query string from each
+  crawled URL before constructing backup variants (via `urlparse`), skips
+  directory paths ending in `/` and empty paths, and probes each distinct
+  path once even when several crawled URLs share it (?id=1 vs ?id=2). It
+  applies the same soft-404
+  baseline guard (500-byte tolerance) as `_check_sensitive_files`, and
+  dispatches through `map_probes` so the probes respect `--threads`.  Evidence
+  names the backup path and the original page it was derived from — no body
+  content is reproduced.  The method is called from `run()` alongside
+  `_check_sensitive_files()` and is gated the same way (never fires in passive
+  mode).  New file `tests/test_backup_file_probe.py` covers: `.bak` flags
+  BAK-001 with the backup URL, MEDIUM severity, and CWE-540; `~` flags
+  BAK-001; `.old` flags BAK-001; all three variants 404 → no findings; soft-404
+  baseline suppression; 403 → no finding; query-string stripping (bare path
+  probed); directory URL skipped; passive-mode gate (no probes sent); live
+  end-to-end test against a local `ThreadingHTTPServer` fixture where
+  `/app.php.bak` returns 200 and BAK-001 fires.  Version 1.54.0 -> 1.55.0.
 - Unsigned JWT detection: `SensitiveDataModule._check_response()` now inspects
   JWT-shaped tokens in page source for an unsigned (`alg: none`) header and
   fires a second finding, SENSDATA-010 (HIGH, CWE-327), when the first
