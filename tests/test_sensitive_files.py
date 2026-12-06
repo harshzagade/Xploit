@@ -16,6 +16,11 @@ apps that answer 200 for every path. The /.DS_Store probe gets its own
 finding (DS-001, LOW, CWE-200): a real .DS_Store file starts with the
 8-byte Bud1 magic header; a body where "Bud1" appears mid-file, or
 any body that does not begin with the exact magic, flags nothing.
+The /.git/logs/HEAD probe gets its own finding (GIT-003, HIGH,
+CWE-540): a real reflog line is two 40-hex SHAs plus author, email,
+epoch, timezone and a tab-separated message — a SHA mentioned in
+prose, or a lone SHA on a line, flags nothing, and the evidence names
+only the count of matching lines, never SHAs or author details.
 """
 from __future__ import annotations
 
@@ -109,6 +114,25 @@ def _run_ds_store(scanner: FakeScanner):
     module = ExposureModule(scanner)
     module._check_sensitive_files()
     return [f for f in scanner.findings if f.id == "DS-001"]
+
+
+def _run_git_reflog(scanner: FakeScanner):
+    module = ExposureModule(scanner)
+    module._check_sensitive_files()
+    return [f for f in scanner.findings if f.id == "GIT-003"]
+
+
+_REFLOG_LINE_1 = (
+    "0000000000000000000000000000000000000000 "
+    "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2 "
+    "Alice Example <alice@example.com> 1700000000 +0000\tcommit (initial): init"
+)
+_REFLOG_LINE_2 = (
+    "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2 "
+    "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef "
+    "Bob Dev <bob@example.com> 1700001234 +0530\tcommit: add feature"
+)
+_REFLOG_BODY = _REFLOG_LINE_1 + "\n" + _REFLOG_LINE_2 + "\n"
 
 
 _DS_MAGIC = "\x00\x00\x00\x01Bud1"
@@ -391,6 +415,92 @@ class TestSensitiveFiles:
             ),
         })
         assert _run_ds_store(scanner) == []
+
+    # ------------------------------------------------------------------ #
+    # GIT-003 — /.git/logs/HEAD reflog exposure                          #
+    # ------------------------------------------------------------------ #
+
+    def test_git_reflog_flags_git_003(self):
+        scanner = FakeScanner(responses={
+            "/.git/logs/HEAD": Resp(_REFLOG_BODY, status_code=200),
+        })
+        findings = _run_git_reflog(scanner)
+        assert len(findings) == 1
+        f = findings[0]
+        assert f.severity == HIGH
+        assert f.name == "Git Reflog Exposure"
+        assert f.category == "Sensitive Data Exposure"
+        assert f.cwe == "CWE-540"
+        assert f.url.endswith("/.git/logs/HEAD")
+        # Evidence names the line count only — never SHAs, author
+        # names, emails, or commit messages.
+        assert "2 reflog line(s)" in f.evidence
+        assert "a1b2c3d4" not in f.evidence
+        assert "alice@example.com" not in f.evidence
+        assert "commit (initial)" not in f.evidence
+
+    def test_git_reflog_does_not_flag_data_001(self):
+        # The GIT-003 branch returns early: a valid reflog response
+        # must never also produce a DATA-001 finding.
+        scanner = FakeScanner(responses={
+            "/.git/logs/HEAD": Resp(_REFLOG_BODY, status_code=200),
+        })
+        module = ExposureModule(scanner)
+        module._check_sensitive_files()
+        assert [f for f in scanner.findings if f.id == "DATA-001"] == []
+        assert len([f for f in scanner.findings if f.id == "GIT-003"]) == 1
+
+    def test_git_reflog_prose_sha_does_not_flag(self):
+        # A 40-hex SHA mentioned in prose, without the full reflog
+        # shape (second SHA, author, email, epoch, timezone, tab),
+        # is not a reflog line.
+        scanner = FakeScanner(responses={
+            "/.git/logs/HEAD": Resp(
+                "The latest commit is a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2 "
+                "and it fixed a bug.\n",
+                status_code=200,
+            ),
+        })
+        assert _run_git_reflog(scanner) == []
+
+    def test_git_reflog_lone_sha_line_does_not_flag(self):
+        # A single 40-hex SHA alone on a line is not a reflog line.
+        scanner = FakeScanner(responses={
+            "/.git/logs/HEAD": Resp(
+                "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2\n",
+                status_code=200,
+            ),
+        })
+        assert _run_git_reflog(scanner) == []
+
+    def test_git_reflog_missing_tab_does_not_flag(self):
+        # Two SHAs + author + email + epoch + timezone but a space
+        # where the tab belongs is not a reflog line.
+        scanner = FakeScanner(responses={
+            "/.git/logs/HEAD": Resp(
+                "0000000000000000000000000000000000000000 "
+                "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2 "
+                "Alice Example <alice@example.com> 1700000000 +0000 "
+                "commit (initial): init\n",
+                status_code=200,
+            ),
+        })
+        assert _run_git_reflog(scanner) == []
+
+    def test_git_reflog_404_does_not_flag(self):
+        scanner = FakeScanner(responses={})
+        assert _run_git_reflog(scanner) == []
+
+    def test_git_reflog_passive_mode_gate(self):
+        scanner = FakeScanner(responses={
+            "/.git/logs/HEAD": Resp(_REFLOG_BODY, status_code=200),
+        })
+        scanner.mode = "passive"
+        scanner.pages = {}
+        scanner.forms = []
+        ExposureModule(scanner).run()
+        assert "/.git/logs/HEAD" not in scanner.probe_paths
+        assert [f for f in scanner.findings if f.id == "GIT-003"] == []
 
     def test_check_does_not_run_in_passive_mode_includes_ds_store(self):
         # Extend the existing passive-mode gate: /.DS_Store must not be

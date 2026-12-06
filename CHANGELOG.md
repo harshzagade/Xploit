@@ -3,6 +3,22 @@
 ## Unreleased
 
 ### Added
+- Git reflog exposure probe: `ExposureModule._check_sensitive_files()` now
+  gives /.git/logs/HEAD its own finding (GIT-003, HIGH, CWE-540) instead of
+  the generic DATA-001. A real reflog line is two 40-hex SHAs followed by an
+  author name, an email in <>, a unix epoch, a +/-HHMM timezone and a
+  tab-separated message, so the probe requires at least one line matching
+  that full shape (module-level `_GIT_REFLOG_LINE_RE`, anchored at line
+  start) — a SHA mentioned in prose, a lone SHA on a line, or a line with a
+  space where the tab belongs flags nothing. Evidence names only the count
+  of matching reflog lines; SHAs, author names, emails and commit messages
+  are never reproduced. The GIT-003 branch returns before the generic
+  DATA-001 fall-through so a reflog response never produces both. New
+  tests in tests/test_sensitive_files.py cover: a two-line reflog flags
+  GIT-003 (HIGH, CWE-540, URL ending /.git/logs/HEAD, evidence with the
+  line count and no leaked details); no DATA-001 on a valid reflog;
+  prose SHA, lone SHA line and missing-tab line do not flag; 404 does not
+  flag; passive-mode gate (no probe sent, no finding). Version 1.55.0 -> 1.56.0.
 - Backup-file probe: `ExposureModule._check_backup_files()` probes `.bak`, `~`
   and `.old` variants of every crawled page path and flags a 200 response as
   BAK-001 (MEDIUM, CWE-540, "Backup File Exposure").  Editor and backup copies

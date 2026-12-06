@@ -16,6 +16,15 @@ _ENV_ASSIGNMENT_RE = re.compile(
 )
 
 
+# One line of a real git reflog (/.git/logs/HEAD): two 40-hex SHAs, an
+# author name, an email in <>, a unix epoch, a +/-HHMM timezone, then a
+# tab and the message. Anchored at line start so a SHA mentioned in
+# prose, or a lone SHA on a line, never matches.
+_GIT_REFLOG_LINE_RE = re.compile(
+    r"(?m)^[0-9a-f]{40} [0-9a-f]{40} .+ <[^>]+> \d+ [+-]\d{4}\t.+"
+)
+
+
 class ExposureModule(BaseModule):
     name = "Exposure & Access Control Heuristics"
     category = "Exposure"
@@ -44,6 +53,11 @@ class ExposureModule(BaseModule):
         # own GIT-002 finding (CWE-540) once a [core] section is present.
         "/.git/config": (r"(?i)(\[core\]|\[remote )", "Git Repository Metadata Exposure"),
         "/.git/HEAD": (r"(?i)\Aref:", "Git HEAD Disclosure"),
+        # /.git/logs/HEAD is matched by the reflog-line shape, not by the
+        # loose pattern here: see _check_sensitive_target, which gives it
+        # its own GIT-003 finding (CWE-540) once at least one genuine
+        # reflog line is present.
+        "/.git/logs/HEAD": (r"(?m)^[0-9a-f]{40} [0-9a-f]{40} ", "Git Reflog Exposure"),
         "/.svn/entries": (r"(?i)svn:", "Subversion Metadata Exposure"),
         "/.dockerignore": (r"(?i)(node_modules|\.git|env)", "Docker Metadata Disclosure"),
         "/.htaccess": (r"(?i)(RewriteEngine|AuthType)", "Apache Config Disclosure"),
@@ -335,6 +349,35 @@ class ExposureModule(BaseModule):
                     url=target,
                     evidence=evidence,
                     impact="A leaked .git/config may expose the remote URL and repo layout even when /.git/HEAD is blocked.",
+                    remediation="Remove .git from the web root, block .git paths at the server, and rotate any exposed credentials.",
+                    cwe="CWE-540",
+                ))
+            return
+
+        if path == "/.git/logs/HEAD":
+            # /.git/logs/HEAD gets its own finding (GIT-003, CWE-540): a
+            # real reflog is lines of two 40-hex SHAs + author + email +
+            # epoch + timezone + tab + message. Require at least one
+            # well-formed line — a page that merely mentions a SHA in
+            # prose, or a lone SHA on a line, flags nothing. Evidence
+            # names the line count only — never SHAs, author names,
+            # emails, or commit messages, or the report would reproduce
+            # the leak it flags.
+            reflog_lines = _GIT_REFLOG_LINE_RE.findall(body)
+            if reflog_lines:
+                self.add_finding(Finding(
+                    id="GIT-003",
+                    name="Git Reflog Exposure",
+                    category="Sensitive Data Exposure",
+                    severity=HIGH,
+                    confidence="High",
+                    url=target,
+                    evidence=(
+                        f"Accessible /.git/logs/HEAD contains "
+                        f"{len(reflog_lines)} reflog line(s) exposing "
+                        f"commit history."
+                    ),
+                    impact="A leaked reflog exposes commit history (SHAs, authors, timestamps and messages) even when /.git/HEAD and /.git/config are blocked, letting an attacker reconstruct repository history and target objects.",
                     remediation="Remove .git from the web root, block .git paths at the server, and rotate any exposed credentials.",
                     cwe="CWE-540",
                 ))
