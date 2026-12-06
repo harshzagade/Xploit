@@ -59,6 +59,11 @@ class ExposureModule(BaseModule):
         # reflog line is present.
         "/.git/logs/HEAD": (r"(?m)^[0-9a-f]{40} [0-9a-f]{40} ", "Git Reflog Exposure"),
         "/.svn/entries": (r"(?i)svn:", "Subversion Metadata Exposure"),
+        # /.svn/wc.db is matched by the SQLite magic bytes, not by the
+        # loose pattern here: see _check_sensitive_target, which gives it
+        # its own SVN-001 finding (CWE-540) once the response starts
+        # with the 16-byte SQLite header.
+        "/.svn/wc.db": (r"SQLite format 3", "Subversion Working Copy Database Exposure"),
         "/.dockerignore": (r"(?i)(node_modules|\.git|env)", "Docker Metadata Disclosure"),
         "/.htaccess": (r"(?i)(RewriteEngine|AuthType)", "Apache Config Disclosure"),
         "/.ssh/id_rsa": (r"(?i)PRIVATE KEY", "SSH Private Key Disclosure"),
@@ -379,6 +384,29 @@ class ExposureModule(BaseModule):
                     ),
                     impact="A leaked reflog exposes commit history (SHAs, authors, timestamps and messages) even when /.git/HEAD and /.git/config are blocked, letting an attacker reconstruct repository history and target objects.",
                     remediation="Remove .git from the web root, block .git paths at the server, and rotate any exposed credentials.",
+                    cwe="CWE-540",
+                ))
+            return
+
+        if path == "/.svn/wc.db":
+            # /.svn/wc.db gets its own finding (SVN-001, CWE-540): a real
+            # Subversion working-copy database is a SQLite file, so
+            # require the 16-byte SQLite magic at the start of the raw
+            # bytes — a page that merely mentions SQLite in prose, or a
+            # body with the magic mid-file, flags nothing. Evidence
+            # states only that the magic was present; no file content
+            # is ever reproduced.
+            if response.content[:16] == b"SQLite format 3\x00":
+                self.add_finding(Finding(
+                    id="SVN-001",
+                    name="Subversion Working Copy Database Exposure",
+                    category="Sensitive Data Exposure",
+                    severity=HIGH,
+                    confidence="High",
+                    url=target,
+                    evidence="Accessible /.svn/wc.db starts with the SQLite magic — a Subversion working-copy database file.",
+                    impact="A leaked wc.db lists every versioned file (paths, repository URLs and checksums) and can expose repository layout and internal paths.",
+                    remediation="Remove .svn from the web root, block .svn paths at the server, and treat the repository layout as disclosed.",
                     cwe="CWE-540",
                 ))
             return

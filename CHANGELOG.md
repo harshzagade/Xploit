@@ -3,6 +3,20 @@
 ## Unreleased
 
 ### Added
+- Subversion working-copy database exposure probe:
+  `ExposureModule._check_sensitive_files()` now gives /.svn/wc.db its own
+  finding (SVN-001, HIGH, CWE-540) instead of the generic DATA-001. A real
+  wc.db file is a SQLite database, so the probe checks
+  `response.content[:16]` (bytes, not text) against the 16-byte SQLite
+  magic (`SQLite format 3` + NUL) — a body with the magic mid-file, or a
+  page that merely mentions SQLite in prose, flags nothing. Evidence
+  states only that the magic was present; no file content is reproduced.
+  The SVN-001 branch returns before the generic DATA-001 fall-through so
+  a wc.db response never produces both. New tests in
+  tests/test_sensitive_files.py cover: a body starting with the magic
+  flags SVN-001 (HIGH, CWE-540, URL ending /.svn/wc.db); no DATA-001 on
+  a valid wc.db; magic mid-body, prose mention and 404 do not flag;
+  passive-mode gate (no probe sent, no finding). Version 1.56.0 -> 1.57.0.
 - Git reflog exposure probe: `ExposureModule._check_sensitive_files()` now
   gives /.git/logs/HEAD its own finding (GIT-003, HIGH, CWE-540) instead of
   the generic DATA-001. A real reflog line is two 40-hex SHAs followed by an

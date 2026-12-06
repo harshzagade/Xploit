@@ -21,6 +21,10 @@ CWE-540): a real reflog line is two 40-hex SHAs plus author, email,
 epoch, timezone and a tab-separated message — a SHA mentioned in
 prose, or a lone SHA on a line, flags nothing, and the evidence names
 only the count of matching lines, never SHAs or author details.
+The /.svn/wc.db probe gets its own finding (SVN-001, HIGH, CWE-540):
+a real working-copy database is a SQLite file, so the response must
+start with the 16-byte SQLite magic; a body with the magic mid-file,
+or a page that merely mentions SQLite, flags nothing.
 """
 from __future__ import annotations
 
@@ -120,6 +124,12 @@ def _run_git_reflog(scanner: FakeScanner):
     module = ExposureModule(scanner)
     module._check_sensitive_files()
     return [f for f in scanner.findings if f.id == "GIT-003"]
+
+
+def _run_svn_wcdb(scanner: FakeScanner):
+    module = ExposureModule(scanner)
+    module._check_sensitive_files()
+    return [f for f in scanner.findings if f.id == "SVN-001"]
 
 
 _REFLOG_LINE_1 = (
@@ -501,6 +511,75 @@ class TestSensitiveFiles:
         ExposureModule(scanner).run()
         assert "/.git/logs/HEAD" not in scanner.probe_paths
         assert [f for f in scanner.findings if f.id == "GIT-003"] == []
+
+    # ------------------------------------------------------------------ #
+    # SVN-001 — /.svn/wc.db SQLite magic detection                       #
+    # ------------------------------------------------------------------ #
+
+    def test_svn_wcdb_sqlite_magic_flags_svn_001(self):
+        body = "SQLite format 3\x00" + "x" * 100
+        scanner = FakeScanner(responses={
+            "/.svn/wc.db": Resp(body, status_code=200),
+        })
+        findings = _run_svn_wcdb(scanner)
+        assert len(findings) == 1
+        f = findings[0]
+        assert f.severity == HIGH
+        assert f.name == "Subversion Working Copy Database Exposure"
+        assert f.category == "Sensitive Data Exposure"
+        assert f.cwe == "CWE-540"
+        assert f.url.endswith("/.svn/wc.db")
+        # Evidence states only that the magic was present — no file
+        # content is reproduced.
+        assert "SQLite" in f.evidence
+        assert "x" * 20 not in f.evidence
+
+    def test_svn_wcdb_does_not_flag_data_001(self):
+        # The SVN-001 branch returns early: a valid wc.db response
+        # must never also produce a DATA-001 finding.
+        body = "SQLite format 3\x00" + "x" * 100
+        scanner = FakeScanner(responses={
+            "/.svn/wc.db": Resp(body, status_code=200),
+        })
+        module = ExposureModule(scanner)
+        module._check_sensitive_files()
+        assert [f for f in scanner.findings if f.id == "DATA-001"] == []
+        assert len([f for f in scanner.findings if f.id == "SVN-001"]) == 1
+
+    def test_svn_wcdb_magic_mid_body_does_not_flag(self):
+        # The SQLite magic not at byte 0 is not a wc.db file.
+        body = "PAD" + "SQLite format 3\x00" + "x" * 100
+        scanner = FakeScanner(responses={
+            "/.svn/wc.db": Resp(body, status_code=200),
+        })
+        assert _run_svn_wcdb(scanner) == []
+
+    def test_svn_wcdb_plain_text_mention_does_not_flag(self):
+        # A page that merely mentions SQLite in prose is not a
+        # working-copy database.
+        scanner = FakeScanner(responses={
+            "/.svn/wc.db": Resp(
+                "This page uses SQLite format 3 as its database engine.\n",
+                status_code=200,
+            ),
+        })
+        assert _run_svn_wcdb(scanner) == []
+
+    def test_svn_wcdb_404_does_not_flag(self):
+        scanner = FakeScanner(responses={})
+        assert _run_svn_wcdb(scanner) == []
+
+    def test_svn_wcdb_passive_mode_gate(self):
+        body = "SQLite format 3\x00" + "x" * 100
+        scanner = FakeScanner(responses={
+            "/.svn/wc.db": Resp(body, status_code=200),
+        })
+        scanner.mode = "passive"
+        scanner.pages = {}
+        scanner.forms = []
+        ExposureModule(scanner).run()
+        assert "/.svn/wc.db" not in scanner.probe_paths
+        assert [f for f in scanner.findings if f.id == "SVN-001"] == []
 
     def test_check_does_not_run_in_passive_mode_includes_ds_store(self):
         # Extend the existing passive-mode gate: /.DS_Store must not be
