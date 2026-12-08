@@ -48,6 +48,14 @@ class ExposureModule(BaseModule):
         # it its own ENV-001 finding (CWE-540) once at least two distinct
         # assignments are present.
         "/.env": (r"(?m)^[ \t]*(?:export[ \t]+)?[A-Za-z_][A-Za-z0-9_]*\s*=", "Environment File Exposure"),
+        # /.env.local, /.env.production and /.env.development are matched
+        # by the same KEY=value assignment pattern as /.env: see
+        # _check_sensitive_target, which gives them their own ENV-002
+        # finding (CWE-540) once at least two distinct assignments are
+        # present.
+        "/.env.local": (r"(?m)^[ \t]*(?:export[ \t]+)?[A-Za-z_][A-Za-z0-9_]*\s*=", "Environment File Exposure (Variant)"),
+        "/.env.production": (r"(?m)^[ \t]*(?:export[ \t]+)?[A-Za-z_][A-Za-z0-9_]*\s*=", "Environment File Exposure (Variant)"),
+        "/.env.development": (r"(?m)^[ \t]*(?:export[ \t]+)?[A-Za-z_][A-Za-z0-9_]*\s*=", "Environment File Exposure (Variant)"),
         # /.git/config is matched by the [core] section header, not by the
         # keyword pattern: see _check_sensitive_target, which gives it its
         # own GIT-002 finding (CWE-540) once a [core] section is present.
@@ -326,6 +334,31 @@ class ExposureModule(BaseModule):
                 ),
                 impact="A leaked .env file hands over database credentials, API keys and application secrets.",
                 remediation="Remove .env from the web root, block it at the server, and rotate every secret it contained.",
+                cwe="CWE-540",
+            ))
+            return
+
+        if path in {"/.env.local", "/.env.production", "/.env.development"}:
+            # Variant .env files get their own finding (ENV-002, CWE-540):
+            # apply the same two-distinct-assignment rule as /.env. Evidence
+            # names the variant path and the keys only — never the values,
+            # or the report would reproduce the leak it flags.
+            keys = sorted({m.group(1) for m in _ENV_ASSIGNMENT_RE.finditer(body)})
+            if len(keys) < 2:
+                return
+            self.add_finding(Finding(
+                id="ENV-002",
+                name="Environment File Exposure (Variant)",
+                category="Sensitive Data Exposure",
+                severity=HIGH,
+                confidence="High",
+                url=target,
+                evidence=(
+                    f"Accessible {path} contains {len(keys)} KEY=value "
+                    f"assignments (e.g. {', '.join(keys[:3])})."
+                ),
+                impact="A leaked environment file hands over database credentials, API keys and application secrets specific to that deployment environment.",
+                remediation="Remove the environment file from the web root, block .env* paths at the server, and rotate every secret it contained.",
                 cwe="CWE-540",
             ))
             return

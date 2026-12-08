@@ -356,6 +356,128 @@ class TestSensitiveFiles:
         assert [f for f in scanner.findings if f.id == "GIT-002"] == []
 
     # ------------------------------------------------------------------ #
+    # ENV-002 — variant .env file exposure                                #
+    # (/.env.local, /.env.production, /.env.development)                 #
+    # ------------------------------------------------------------------ #
+
+    def test_env_local_flags_env_002(self):
+        scanner = FakeScanner(responses={
+            "/.env.local": Resp("DB_PASSWORD=hunter2\nAPP_KEY=base64:abc\n",
+                                status_code=200),
+        })
+        module = ExposureModule(scanner)
+        module._check_sensitive_files()
+        findings = [f for f in scanner.findings if f.id == "ENV-002"]
+        assert len(findings) == 1
+        f = findings[0]
+        assert f.severity == HIGH
+        assert f.name == "Environment File Exposure (Variant)"
+        assert f.category == "Sensitive Data Exposure"
+        assert f.cwe == "CWE-540"
+        assert f.url.endswith("/.env.local")
+        # Evidence names the keys and the variant path, never the values.
+        assert "DB_PASSWORD" in f.evidence
+        assert "APP_KEY" in f.evidence
+        assert "hunter2" not in f.evidence
+        assert "base64:abc" not in f.evidence
+        assert "/.env.local" in f.evidence
+
+    def test_env_production_flags_env_002(self):
+        scanner = FakeScanner(responses={
+            "/.env.production": Resp("DB_HOST=prod-db\nSECRET_KEY=abc123\n",
+                                     status_code=200),
+        })
+        module = ExposureModule(scanner)
+        module._check_sensitive_files()
+        findings = [f for f in scanner.findings if f.id == "ENV-002"]
+        assert len(findings) == 1
+        f = findings[0]
+        assert f.severity == HIGH
+        assert f.url.endswith("/.env.production")
+        assert "DB_HOST" in f.evidence
+        assert "SECRET_KEY" in f.evidence
+        assert "prod-db" not in f.evidence
+        assert "abc123" not in f.evidence
+        assert "/.env.production" in f.evidence
+
+    def test_env_development_flags_env_002(self):
+        scanner = FakeScanner(responses={
+            "/.env.development": Resp("APP_URL=http://localhost\nDB_NAME=devdb\n",
+                                      status_code=200),
+        })
+        module = ExposureModule(scanner)
+        module._check_sensitive_files()
+        findings = [f for f in scanner.findings if f.id == "ENV-002"]
+        assert len(findings) == 1
+        f = findings[0]
+        assert f.severity == HIGH
+        assert f.url.endswith("/.env.development")
+        assert "APP_URL" in f.evidence
+        assert "DB_NAME" in f.evidence
+        assert "localhost" not in f.evidence
+        assert "devdb" not in f.evidence
+        assert "/.env.development" in f.evidence
+
+    def test_env_variant_single_assignment_does_not_flag(self):
+        # One KEY=value line alone is not a .env file: a page that
+        # happens to contain a single assignment must not flag.
+        scanner = FakeScanner(responses={
+            "/.env.local": Resp("APP_KEY=base64:abc\n", status_code=200),
+        })
+        module = ExposureModule(scanner)
+        module._check_sensitive_files()
+        assert [f for f in scanner.findings if f.id == "ENV-002"] == []
+
+    def test_env_variant_prose_mention_does_not_flag(self):
+        # A page that merely mentions "secret" or "token" in prose,
+        # without actual KEY=value assignments, must not flag.
+        scanner = FakeScanner(responses={
+            "/.env.local": Resp(
+                "This page explains how SECRET tokens and API keys work.\n"
+                "Never put your PASSWORD in a public file.\n",
+                status_code=200,
+            ),
+        })
+        module = ExposureModule(scanner)
+        module._check_sensitive_files()
+        assert [f for f in scanner.findings if f.id == "ENV-002"] == []
+
+    def test_env_variant_soft_404_does_not_flag(self):
+        # A 200 response whose body length is within 500 bytes of the
+        # baseline (soft-404 guard) must not flag. The baseline probe
+        # hits a random path, so every unlisted path answers 200 with
+        # a generic page close in length to the .env body.
+        body = "DB_PASSWORD=<redacted>\nAPP_KEY=base64:abc\n"
+        generic = "x" * (len(body) + 100)
+        scanner = FakeScanner(responses={
+            "/.env.local": Resp(body, status_code=200),
+        })
+        orig_request = scanner._request
+
+        def _request(method, url, **kwargs):
+            path = urlparse(url).path
+            if path in scanner.responses:
+                return orig_request(method, url, **kwargs)
+            return Resp(generic, status_code=200, url=url)
+
+        scanner._request = _request
+        module = ExposureModule(scanner)
+        module._check_sensitive_files()
+        assert [f for f in scanner.findings if f.id == "ENV-002"] == []
+
+    def test_env_variant_passive_mode_does_not_flag(self):
+        scanner = FakeScanner(responses={
+            "/.env.local": Resp("DB_PASSWORD=hunter2\nAPP_KEY=base64:abc\n",
+                                status_code=200),
+        })
+        scanner.mode = "passive"
+        scanner.pages = {}
+        scanner.forms = []
+        ExposureModule(scanner).run()
+        assert "/.env.local" not in scanner.probe_paths
+        assert [f for f in scanner.findings if f.id == "ENV-002"] == []
+
+    # ------------------------------------------------------------------ #
     # DS-001 — /.DS_Store Bud1 magic detection                            #
     # ------------------------------------------------------------------ #
 

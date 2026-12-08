@@ -3,6 +3,8 @@
 ## Unreleased
 
 ### Added
+- Environment file variant exposure probe:
+  `ExposureModule._check_sensitive_files()` now gives /.env.local, /.env.production and /.env.development their own finding (ENV-002, HIGH, CWE-540) instead of the generic DATA-001, applying the same two-distinct-KEY=value-assignment rule as ENV-001. Evidence names the variant path and the keys only — never the values, so the report does not reproduce the leak it flags. New tests in tests/test_sensitive_files.py cover: each variant flags ENV-002 (HIGH, CWE-540, URL ending in the variant path); a single assignment, a prose mention and a soft-404 response do not flag; passive-mode gate (no probe sent, no finding). Version 1.57.0 -> 1.58.0.
 - Subversion working-copy database exposure probe:
   `ExposureModule._check_sensitive_files()` now gives /.svn/wc.db its own
   finding (SVN-001, HIGH, CWE-540) instead of the generic DATA-001. A real
