@@ -315,9 +315,19 @@ class SensitiveDataModule(BaseModule):
 
         # Check for excessive email addresses (PII).
         # Threshold of 50 avoids flagging normal team/contact/docs pages that
-        # legitimately list a handful of addresses. 50+ in a single response
-        # suggests an unintended data dump or missing access control.
-        email_matches = self.EMAIL_PATTERN.findall(text)
+        # legitimately list a handful of addresses. More than 50 unique
+        # addresses in rendered content suggests an unintended data dump
+        # or missing access control.
+        # JSON APIs are excluded because returning records may be intentional.
+        media_type = content_type.lower().split(";", 1)[0].strip()
+        is_json = (
+            "application/json" in media_type
+            or media_type.endswith("+json")
+        )
+        email_matches = {
+            email.lower()
+            for email in self.EMAIL_PATTERN.findall(text)
+        } if not is_json else set()
         if len(email_matches) > 50:
             self.add_finding(Finding(
                 id="SENSDATA-006",

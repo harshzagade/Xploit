@@ -973,3 +973,64 @@ class TestSensitiveDataFalsePositives:
         assert f.severity == HIGH
         assert f.cwe == "CWE-798"
         assert "AKIAIOSFODNN7EXAMPLE" not in f.evidence
+
+    def test_json_api_email_addresses_do_not_flag(self):
+        body = json.dumps([
+            {"email": f"user{i}@example.com"}
+            for i in range(500)
+        ])
+
+        for content_type in (
+            "application/json",
+            "application/json; charset=utf-8",
+            "application/vnd.api+json",
+            "application/problem+json",
+        ):
+            findings = self._scan(body, "SENSDATA-006", content_type=content_type,)
+            assert len(findings) == 0, content_type
+
+    def test_html_excessive_unique_email_addresses_still_flag(self):
+        emails = [
+            f"user{i}@example.com"
+            for i in range(60)
+        ]
+
+        body = "<html><body>" + "<br>".join(emails) + "</body></html>"
+
+        findings = self._scan(body, "SENSDATA-006", content_type="text/html",)
+
+        assert len(findings) == 1
+        f = findings[0]
+        assert f.severity == MEDIUM
+        assert f.cwe == "CWE-359"
+        assert f.confidence == "Medium"
+        assert f.name == "Excessive Email Address Exposure (PII)"
+        assert "Found 60 email addresses" in f.evidence
+
+    def test_email_address_threshold_remains_fifty(self):
+        emails = [
+            f"user{i}@example.com"
+            for i in range(50)
+        ]
+
+        body = "<html><body>" + "<br>".join(emails) + "</body></html>"
+
+        findings = self._scan(body, "SENSDATA-006", content_type="text/html",)
+
+        assert len(findings) == 0
+
+    def test_duplicate_email_addresses_do_not_flag(self):
+        emails = [
+            "user@example.com" if i % 2 == 0 else "USER@EXAMPLE.COM"
+            for i in range(100)
+        ]
+
+        body = "<html><body>" + "<br>".join(emails) + "</body></html>"
+
+        findings = self._scan(
+            body,
+            "SENSDATA-006",
+            content_type="text/html",
+        )
+
+        assert len(findings) == 0
