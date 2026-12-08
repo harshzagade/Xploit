@@ -289,13 +289,7 @@ def test_live_json_xss_reflection():
         scanner = WebScanner(base, depth=0, timeout=5, modules=["xss"])
         result = scanner.scan()
         xss = [f for f in result.findings if f.id == "XSS-003"]
-        assert len(xss) == 1
-        finding = xss[0]
-        assert finding.parameter == "comment"
-        assert finding.method == "POST"
-        assert finding.severity == "MEDIUM"
-        assert finding.verified
-        assert json.loads(finding.proof_data)["comment"].startswith("xploit")
+        assert len(xss) == 0, "Reflection in a declared JSON response must not be reported as XSS"
     finally:
         server.shutdown()
         server.server_close()
@@ -316,3 +310,44 @@ def test_dry_run_lists_json_targets():
     finally:
         server.shutdown()
         server.server_close()
+
+def test_xss_json_response_media_types():
+    from xploit.modules.xss import _is_json_response
+
+    content_types = (
+        "application/json",
+        "application/json; charset=utf-8",
+        "application/json;charset=UTF-8",
+        "Application/JSON",
+        "APPLICATION/JSON; CHARSET=UTF-8",
+        " application/json ",
+        "application/problem+json",
+        "application/ld+json",
+        "application/vnd.api+json",
+        "application/problem+json; charset=utf-8",
+    )
+
+    for content_type in content_types:
+        assert _is_json_response(content_type), content_type
+
+
+def test_xss_non_json_response_media_types():
+    from xploit.modules.xss import _is_json_response
+
+    content_types = (
+        "",
+        "text/html",
+        "text/html; charset=utf-8",
+        "application/xhtml+xml",
+        "text/plain",
+        "application/javascript",
+        "application/xml",
+        "application/octet-stream",
+        "application/jsonp",
+        "application/json-seq",
+        "application/json-example",
+        "text/html; profile=application/json",
+    )
+
+    for content_type in content_types:
+        assert not _is_json_response(content_type), content_type

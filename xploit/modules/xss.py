@@ -5,6 +5,15 @@ from urllib.parse import urlparse, urlunparse, urlencode
 from .base import BaseModule
 from ..scanner import Finding, HIGH, MEDIUM, mutate_query
 
+
+def _is_json_response(content_type: str) -> bool:
+    """Return whether the response declares a JSON media type."""
+    media_type = content_type.split(";", 1)[0].strip().lower()
+    return media_type == "application/json" or (
+        "/" in media_type and media_type.endswith("+json")
+    )
+
+
 class XSSModule(BaseModule):
     name = "Cross-Site Scripting"
     category = "Injection"
@@ -115,10 +124,10 @@ class XSSModule(BaseModule):
         Each declared body field carries the payload in turn (siblings at
         their placeholder values). An HTML response reflecting into an
         executable context is ordinary reflected XSS (XSS-001, same bar as
-        the form path). A verbatim reflection inside a JSON response body
-        is weaker — it only becomes XSS if a client-side sink renders the
-        value as HTML — so it is reported separately as XSS-003 at MEDIUM
-        confidence, with the sink requirement stated in the evidence.
+        the form path). A verbatim reflection inside a declared JSON
+        response is not sufficient evidence of XSS. Execution requires an
+        independently established vulnerable client-side sink, so JSON-only
+        reflections are not reported as XSS-003.
         """
         # Discovery already same-origin filters, but a hand-built scanner
         # could carry an off-origin target — never probe one.
@@ -139,6 +148,10 @@ class XSSModule(BaseModule):
             if self._analyze_reflection(res, base, param, payload, target.method,
                                         proof_url=target.url, proof_data=proof_data):
                 self._confirmed.add((base, param, "json"))
+                continue
+            # Reflection in a declared JSON response does not
+            # establish XSS without a vulnerable client-side sink.
+            if _is_json_response(res.headers.get("Content-Type", "")):
                 continue
             if payload not in res.text:
                 continue
