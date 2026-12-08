@@ -201,6 +201,7 @@ method per run.
 ```bash
 xploit https://target.example/api --scope-prefix /api
 ```
+HTTP and HTTPS URLs on the same host with matching normalized ports are treated as the same site for crawl scope and redirect following.
 
 ### Exclude URL Patterns from the Crawl
 ```bash

@@ -459,7 +459,55 @@ class BugfixRegressionTest(unittest.TestCase):
             same_origin("https://example.com:443/a", "https://example.com/b")
         )
         self.assertFalse(same_origin("http://example.com:8080/", "http://example.com/"))
-        self.assertFalse(same_origin("https://example.com/", "http://example.com/"))
+        self.assertTrue(same_origin("https://example.com/", "http://example.com/"))
+
+    def test_same_origin_allows_http_and_https(self):
+        self.assertTrue(
+            same_origin(
+                "https://example.com/a",
+                "http://example.com/b",
+            )
+        )
+
+    def test_same_origin_allows_https_root_with_http_url(self):
+        self.assertTrue(
+            same_origin(
+                "http://example.com/a",
+                "https://example.com/b",
+            )
+        )
+
+    def test_same_origin_allows_matching_non_default_ports(self):
+        self.assertTrue(
+            same_origin(
+                "https://example.com:8080/",
+                "http://example.com:8080/",
+            )
+        )
+
+    def test_same_origin_rejects_different_ports_across_schemes(self):
+        self.assertFalse(
+            same_origin(
+                "https://example.com/",
+                "http://example.com:8080/",
+            )
+        )
+
+    def test_same_origin_rejects_different_hosts_across_schemes(self):
+        self.assertFalse(
+            same_origin(
+                "https://other.com/",
+                "http://example.com/",
+            )
+        )
+
+    def test_same_origin_rejects_non_http_schemes(self):
+        self.assertFalse(
+            same_origin(
+                "ftp://example.com/",
+                "http://example.com/",
+            )
+        )
 
     def test_normalize_url_strips_userinfo_and_rejects_empty(self) -> None:
         self.assertEqual(

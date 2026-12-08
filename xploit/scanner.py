@@ -596,13 +596,14 @@ def parse_proxy_url(raw: str | None) -> dict[str, str] | None:
 
 
 def same_origin(url: str, root: str) -> bool:
-    """True when ``url`` shares ``root``'s scheme and (case-insensitive)
-    host-with-port. Default ports are stripped, so ``https://a:443`` matches
-    ``https://a``; unparseable URLs are out of scope (False)."""
+    """True when both URLs use HTTP or HTTPS and share the same
+    case-insensitive host-with-port, regardless of scheme. Default ports
+    are stripped, so ``http://a:80`` matches ``https://a:443``;
+    unparseable URLs are out of scope (False)."""
     try:
         a = urlparse(url)
         b = urlparse(root)
-        if a.scheme not in {"http", "https"} or a.scheme != b.scheme:
+        if a.scheme not in {"http", "https"} or b.scheme not in {"http", "https"}:
             return False
         return _netloc_key(a) == _netloc_key(b)
     except ValueError:
