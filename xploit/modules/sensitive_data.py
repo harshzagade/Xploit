@@ -81,8 +81,10 @@ class SensitiveDataModule(BaseModule):
     HARDCODED_SECRET_PATTERNS = [
         # key=value / key: value assignment forms (JS, PHP, Python, JSON, config)
         re.compile(r'(?i)(?:api[_\-]?key|apikey|access[_\-]?key|auth[_\-]?key|secret[_\-]?key|client[_\-]?secret|app[_\-]?secret)\s*[=:]\s*["\']([A-Za-z0-9+/=\-_\.]{8,})["\']'),
-        # password/passwd assignments
-        re.compile(r'(?i)(?:password|passwd|db[_\-]?pass|db[_\-]?password)\s*[=:]\s*["\']([^"\']{6,})["\']'),
+        # password/passwd assignments — value is a token (letters, digits
+        # and common secret characters) so minified JS code, which is full
+        # of spaces, brackets and operators, can never match as a secret
+        re.compile(r'(?i)(?:password|passwd|db[_\-]?pass|db[_\-]?password)\s*[=:]\s*["\']([A-Za-z0-9+/=\-_\.!@#$%^&*]{6,})["\']'),
         # token assignments
         re.compile(r'(?i)(?:access[_\-]?token|auth[_\-]?token|bearer[_\-]?token|id[_\-]?token|refresh[_\-]?token)\s*[=:]\s*["\']([A-Za-z0-9+/=\-_\.]{16,})["\']'),
         # localStorage.setItem('apiKeyStr', 'value') — catches JS key storage

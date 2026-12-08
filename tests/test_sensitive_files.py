@@ -939,6 +939,16 @@ class TestSensitiveDataFalsePositives:
 
         assert len(findings) == 0
 
+    def test_real_swagger_bundle_snippet_does_not_flag(self):
+        # Real chunk from httpbin.org swagger-ui-bundle.js: the old
+        # password pattern matched this minified code as a secret value.
+        findings = self._scan(
+            'Password:"),$?$e.createElement("',
+            "SENSDATA-007",
+        )
+
+        assert len(findings) == 0
+
     def test_real_hardcoded_password_still_flags(self):
         findings = self._scan(
             'password = "S3cretValue123"',
