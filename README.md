@@ -333,6 +333,7 @@ Xploit detects **25+ vulnerability types** across OWASP Top 10 categories:
 | **Sensitive Data** | API keys in comments | Regex pattern matching |
 | | Environment file (/.env) exposed | KEY=value assignment detection (ENV-001) |
 | | Environment file variants (/.env.local, /.env.production, /.env.development) exposed | KEY=value assignment detection (ENV-002) |
+| | AWS credentials file (/.aws/credentials) exposed | [profile] + aws_access_key_id detection (AWS-001) |
 | | Git config file (/.git/config) exposed | [core] section detection (GIT-002) |
 | | Git reflog file (/.git/logs/HEAD) exposed | Reflog-line shape detection (GIT-003) |
 | | .DS_Store file (/.DS_Store) exposed | Bud1 magic detection (DS-001) |

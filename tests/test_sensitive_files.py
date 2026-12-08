@@ -478,6 +478,143 @@ class TestSensitiveFiles:
         assert [f for f in scanner.findings if f.id == "ENV-002"] == []
 
     # ------------------------------------------------------------------ #
+    # AWS-001 — /.aws/credentials exposure                               #
+    # ------------------------------------------------------------------ #
+
+    def test_aws_credentials_flags_aws_001(self):
+        scanner = FakeScanner(responses={
+            "/.aws/credentials": Resp(
+                "[default]\n"
+                "aws_access_key_id = AKIAIOSFODNN7EXAMPLE\n"
+                "aws_secret_access_key = wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY\n",
+                status_code=200,
+            ),
+        })
+        module = ExposureModule(scanner)
+        module._check_sensitive_files()
+        findings = [f for f in scanner.findings if f.id == "AWS-001"]
+
+        assert len(findings) == 1
+        f = findings[0]
+        assert f.name == "AWS Credentials File Exposure"
+        assert f.category == "Sensitive Data Exposure"
+        assert f.severity == HIGH
+        assert f.confidence == "High"
+        assert f.cwe == "CWE-540"
+        assert f.url.endswith("/.aws/credentials")
+        assert "/.aws/credentials" in f.evidence
+        assert "[default]" in f.evidence
+        assert "AKIAIOSFODNN7EXAMPLE" not in f.evidence
+        assert "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY" not in f.evidence
+
+
+    def test_aws_credentials_non_default_profile_flags_aws_001(self):
+        scanner = FakeScanner(responses={
+            "/.aws/credentials": Resp(
+                "[myprofile]\n"
+                "aws_access_key_id=AKIAIOSFODNN7EXAMPLE\n"
+                "aws_secret_access_key=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY\n",
+                status_code=200,
+            ),
+        })
+        module = ExposureModule(scanner)
+        module._check_sensitive_files()
+        findings = [f for f in scanner.findings if f.id == "AWS-001"]
+
+        assert len(findings) == 1
+        f = findings[0]
+        assert f.severity == HIGH
+        assert f.cwe == "CWE-540"
+        assert f.url.endswith("/.aws/credentials")
+        assert "[myprofile]" in f.evidence
+        assert "AKIAIOSFODNN7EXAMPLE" not in f.evidence
+        assert "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY" not in f.evidence
+
+
+    def test_aws_credentials_prose_does_not_flag(self):
+        scanner = FakeScanner(responses={
+            "/.aws/credentials": Resp(
+                "AWS credentials documentation explains how to configure "
+                "aws_access_key_id and aws_secret_access_key under the "
+                "[default] profile in an AWS credentials file.",
+                status_code=200,
+            ),
+        })
+        module = ExposureModule(scanner)
+        module._check_sensitive_files()
+        findings = [f for f in scanner.findings if f.id == "AWS-001"]
+
+        assert len(findings) == 0
+
+
+    def test_aws_credentials_profile_without_access_key_does_not_flag(self):
+        scanner = FakeScanner(responses={
+            "/.aws/credentials": Resp(
+                "[default]\n"
+                "region = us-east-1\n"
+                "output = json\n"
+                "aws_secret_access_key = EXAMPLE_SECRET_KEY\n",
+                status_code=200,
+            ),
+        })
+        module = ExposureModule(scanner)
+        module._check_sensitive_files()
+        findings = [f for f in scanner.findings if f.id == "AWS-001"]
+
+        assert len(findings) == 0
+
+
+    def test_aws_credentials_404_does_not_flag(self):
+        scanner = FakeScanner(responses={
+            "/.aws/credentials": Resp(
+                "[default]\n"
+                "aws_access_key_id = AKIAIOSFODNN7EXAMPLE\n"
+                "aws_secret_access_key = EXAMPLE_SECRET_KEY\n",
+                status_code=404,
+            ),
+        })
+        module = ExposureModule(scanner)
+        module._check_sensitive_files()
+        findings = [f for f in scanner.findings if f.id == "AWS-001"]
+
+        assert len(findings) == 0
+
+
+    def test_aws_credentials_key_before_profile_does_not_flag(self):
+        # The access key must sit under a profile header: a key line
+        # before any [profile] header is not a credentials file.
+        scanner = FakeScanner(responses={
+            "/.aws/credentials": Resp(
+                "aws_access_key_id = AKIAIOSFODNN7EXAMPLE\n"
+                "[default]\n"
+                "aws_secret_access_key = EXAMPLE_SECRET_KEY\n",
+                status_code=200,
+            ),
+        })
+        module = ExposureModule(scanner)
+        module._check_sensitive_files()
+        findings = [f for f in scanner.findings if f.id == "AWS-001"]
+
+        assert len(findings) == 0
+
+
+    def test_aws_credentials_passive_mode_does_not_flag(self):
+        scanner = FakeScanner(responses={
+            "/.aws/credentials": Resp(
+                "[default]\n"
+                "aws_access_key_id = AKIAIOSFODNN7EXAMPLE\n"
+                "aws_secret_access_key = EXAMPLE_SECRET_KEY\n",
+                status_code=200,
+            ),
+        })
+        scanner.mode = "passive"
+        scanner.pages = {}
+        scanner.forms = []
+        ExposureModule(scanner).run()
+        assert "/.aws/credentials" not in scanner.probe_paths
+        assert [f for f in scanner.findings if f.id == "AWS-001"] == []
+
+    # ------------------------------------------------------------------ #
     # DS-001 — /.DS_Store Bud1 magic detection                            #
     # ------------------------------------------------------------------ #
 

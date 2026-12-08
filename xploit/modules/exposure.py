@@ -56,6 +56,12 @@ class ExposureModule(BaseModule):
         "/.env.local": (r"(?m)^[ \t]*(?:export[ \t]+)?[A-Za-z_][A-Za-z0-9_]*\s*=", "Environment File Exposure (Variant)"),
         "/.env.production": (r"(?m)^[ \t]*(?:export[ \t]+)?[A-Za-z_][A-Za-z0-9_]*\s*=", "Environment File Exposure (Variant)"),
         "/.env.development": (r"(?m)^[ \t]*(?:export[ \t]+)?[A-Za-z_][A-Za-z0-9_]*\s*=", "Environment File Exposure (Variant)"),
+        # /.aws/credentials is matched by the [profile] header plus the
+        # aws_access_key_id line, not by the loose pattern here: see
+        # _check_sensitive_target, which gives it its own AWS-001
+        # finding (CWE-540) once both are present, with the key line
+        # after the profile header.
+        "/.aws/credentials": (r"(?m)^[ \t]*aws_access_key_id[ \t]*=", "AWS Credentials File Exposure"),
         # /.git/config is matched by the [core] section header, not by the
         # keyword pattern: see _check_sensitive_target, which gives it its
         # own GIT-002 finding (CWE-540) once a [core] section is present.
@@ -359,6 +365,42 @@ class ExposureModule(BaseModule):
                 ),
                 impact="A leaked environment file hands over database credentials, API keys and application secrets specific to that deployment environment.",
                 remediation="Remove the environment file from the web root, block .env* paths at the server, and rotate every secret it contained.",
+                cwe="CWE-540",
+            ))
+            return
+
+        if path == "/.aws/credentials":
+            # AWS credentials files get their own finding (AWS-001, CWE-540).
+            # Require both a bracketed profile header and an access key
+            # assignment AFTER that header. Evidence names the profile
+            # only, never the access key value, secret key value or
+            # other credential material.
+            profile = re.search(
+                r"(?m)^[ \t]*\[([^\[\]\r\n]+)\][ \t]*\r?$",
+                body,
+            )
+            if not profile or not profile.group(1).strip():
+                return
+            access_key = re.search(
+                r"(?m)^[ \t]*aws_access_key_id[ \t]*=",
+                body[profile.end():],
+            )
+            if not access_key:
+                return
+
+            self.add_finding(Finding(
+                id="AWS-001",
+                name="AWS Credentials File Exposure",
+                category="Sensitive Data Exposure",
+                severity=HIGH,
+                confidence="High",
+                url=target,
+                evidence=(
+                    f"Accessible {path} contains AWS credentials "
+                    f"for profile [{profile.group(1).strip()}]."
+                ),
+                impact="An exposed AWS credentials file may allow unauthorized access to AWS resources, sensitive cloud data and services, depending on the permissions associated with the credentials.",
+                remediation="Remove the AWS credentials file from the web root, block access to the .aws directory, revoke and rotate exposed credentials, and review AWS CloudTrail logs for unauthorized activity.",
                 cwe="CWE-540",
             ))
             return
