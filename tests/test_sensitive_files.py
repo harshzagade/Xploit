@@ -28,13 +28,15 @@ or a page that merely mentions SQLite, flags nothing.
 """
 from __future__ import annotations
 
+import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 from urllib.parse import urlparse
 
 from xploit.modules.exposure import ExposureModule
-from xploit.scanner import HIGH, LOW
+from xploit.modules.sensitive_data import SensitiveDataModule
+from xploit.scanner import HIGH, LOW, MEDIUM
 
 
 class Resp:
@@ -908,3 +910,66 @@ class TestSensitiveFiles:
         finally:
             server.shutdown()
             server.server_close()
+
+
+class TestSensitiveDataFalsePositives:
+
+    @staticmethod
+    def _scan(text, finding_id, content_type="text/html"):
+        scanner = FakeScanner(responses={})
+        scanner.pages = {
+            "http://x/page": Resp(
+                text,
+                status_code=200,
+                headers={"Content-Type": content_type},
+            ),
+        }
+        SensitiveDataModule(scanner).run()
+        return [
+            finding
+            for finding in scanner.findings
+            if finding.id == finding_id
+        ]
+
+    def test_minified_password_pattern_does_not_flag(self):
+        findings = self._scan(
+            'Password:"),$?{}[];"',
+            "SENSDATA-007",
+        )
+
+        assert len(findings) == 0
+
+    def test_real_hardcoded_password_still_flags(self):
+        findings = self._scan(
+            'password = "S3cretValue123"',
+            "SENSDATA-007",
+        )
+
+        assert len(findings) == 1
+        f = findings[0]
+        assert f.severity == HIGH
+        assert f.cwe == "CWE-798"
+        assert f.confidence == "Medium"
+        assert f.name == "Hardcoded Secret in Page Source"
+        assert "S3cr" in f.evidence
+        assert "S3cretValue123" not in f.evidence
+
+    def test_password_placeholder_still_skipped(self):
+        findings = self._scan(
+            'password = "changeme"',
+            "SENSDATA-007",
+        )
+
+        assert len(findings) == 0
+
+    def test_api_key_pattern_still_flags(self):
+        findings = self._scan(
+            'apiKey = "AKIAIOSFODNN7EXAMPLE"',
+            "SENSDATA-007",
+        )
+
+        assert len(findings) == 1
+        f = findings[0]
+        assert f.severity == HIGH
+        assert f.cwe == "CWE-798"
+        assert "AKIAIOSFODNN7EXAMPLE" not in f.evidence

@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Added
+- **SENSDATA-007 hardcoded secret false-positive fix (HIGH, CWE-798):** Require captured secret values to contain at least six alphanumeric characters across all five hardcoded-secret patterns, preventing punctuation-only matches in minified JavaScript libraries such as Swagger UI. Existing placeholder filtering, severity, confidence and evidence masking remain unchanged. Four regression tests cover minified punctuation, genuine passwords, placeholder values and API key detection. Version 1.59.0 -> 1.60.0.
 - AWS credentials file exposure probe:
   `ExposureModule._check_sensitive_files()` now gives /.aws/credentials its own finding (AWS-001, HIGH, CWE-540) instead of the generic DATA-001. A real credentials file carries a bracketed profile header ([default], [myprofile]) with an `aws_access_key_id` line after it, so the probe requires both, with the key line after the header — a page that merely mentions AWS keys in prose, or a section with no key line, flags nothing. Evidence names the profile only — never the key value, so the report does not reproduce the leak it flags. New tests in tests/test_sensitive_files.py cover: a default and a non-default profile flag AWS-001 (HIGH, CWE-540, URL ending /.aws/credentials); prose, a section without a key, a key before any profile, a 404 and passive mode do not flag. Version 1.58.0 -> 1.59.0.
 - Environment file variant exposure probe:

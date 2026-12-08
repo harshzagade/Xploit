@@ -225,6 +225,8 @@ class SensitiveDataModule(BaseModule):
                 value = match.group(match.lastindex) if match.lastindex else match.group(0)
                 if value.lower() in self._PLACEHOLDER_VALUES:
                     continue
+                if sum(c.isalnum() for c in value) < 6:
+                    continue
                 masked = value[:4] + "*" * min(8, len(value) - 4)
                 snippet = match.group(0)[:80].replace(value, masked)
                 self.add_finding(Finding(
