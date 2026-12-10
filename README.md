@@ -369,6 +369,7 @@ Xploit detects **25+ vulnerability types** across OWASP Top 10 categories:
 | | Clickjacking | Frame options check |
 | | External scripts without Subresource Integrity | Script tag + integrity attribute analysis |
 | | security.txt disclosure channel present | /.well-known/security.txt presence + Contact: check |
+| | security.txt Expires field in the past (SECTXT-002) | Expires: field parsed and compared to current UTC time |
 | | File upload surfaces | Input type detection |
 
 ---

@@ -42,6 +42,51 @@ _TLS_EXPIRY_WARNING_DAYS = 30
 # line. A bare mention of "contact" inside prose is not a field.
 _SECURITY_TXT_CONTACT_RE = re.compile(r"(?im)^contact\s*:\s*(.+?)\s*$")
 
+# security.txt (RFC 9116): an Expires: field gives the date/time after
+# which the file should not be used. We match it case-insensitively and
+# anchored at line start (multiline). The value is left as a raw string
+# and parsed by _parse_security_txt_expires.
+_SECURITY_TXT_EXPIRES_RE = re.compile(r"(?im)^expires\s*:\s*(.+?)\s*$")
+
+
+def _parse_security_txt_expires(value: str):
+    """Return a timezone-aware datetime from a security.txt Expires value.
+
+    Accepts:
+      - RFC 3339 date-times with Z or numeric offset
+        e.g. "2025-06-01T00:00:00Z" or "2025-06-01T00:00:00+02:00"
+      - Date-only YYYY-MM-DD treated as UTC midnight
+        e.g. "2025-06-01"
+
+    Returns None for unparseable values so callers flag nothing.
+
+    Python 3.10's datetime.fromisoformat does not accept the trailing Z
+    shorthand (3.11+ does), so we replace it with +00:00 first.
+    """
+    value = value.strip()
+    # Normalise the trailing-Z shorthand for Python 3.10 (and the
+    # lowercase form, which fromisoformat rejects on every version).
+    # Strip it first and re-attach after the date-only check, so a
+    # date-only value carrying a Z ("2025-01-01Z") still parses instead
+    # of becoming the invalid "2025-01-01+00:00".
+    has_z = value[-1:] in ("Z", "z")
+    if has_z:
+        value = value[:-1]
+    # Date-only: treat as UTC midnight.
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+        value = value + "T00:00:00+00:00"
+    elif has_z:
+        value = value + "+00:00"
+    try:
+        dt = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    # Attach UTC if the value carried no tzinfo (should not happen after
+    # the normalisations above, but guard anyway).
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt
+
 # robots.txt sensitive-path audit (ROBOTS-001): a robots.txt Disallow
 # entry naming an admin/backup/config-style path publishes hidden
 # surface — the file itself is public, so any reader gets the target
@@ -1637,6 +1682,15 @@ class GeneralModule(BaseModule):
         # flags nothing — without a contact there is no channel to note.
         # Runs only in non-passive modes: it fetches a URL outside the
         # crawl, like the TRACE and error-page probes.
+        #
+        # security.txt staleness (SECTXT-002, RFC 9116, INFO, CWE-200):
+        # RFC 9116 says consumers should ignore an expired security.txt, so
+        # a file whose Expires field is in the past means the disclosure
+        # channel is effectively dead. SECTXT-002 fires IN ADDITION to
+        # SECTXT-001 — both conditions are worth noting: the channel exists
+        # but its validity has lapsed. Negatives: no Expires field, an
+        # unparseable value, a future date, no Contact: field (same gate as
+        # SECTXT-001), or a non-200 / missing file all suppress the finding.
         url = urljoin(self.scanner.root, "/.well-known/security.txt")
         res = self.scanner._request("GET", url, quiet=True)
         if res is None:
@@ -1673,6 +1727,41 @@ class GeneralModule(BaseModule):
                 "monitored inbox."
             ),
         ))
+        # SECTXT-002: check whether the Expires field is in the past.
+        expires_match = _SECURITY_TXT_EXPIRES_RE.search(body)
+        if expires_match:
+            expires_raw = expires_match.group(1).strip()
+            expires_dt = _parse_security_txt_expires(expires_raw)
+            if expires_dt is not None:
+                now = datetime.now(tz=timezone.utc)
+                if expires_dt < now:
+                    # Format the expires date in a canonical UTC form for
+                    # the evidence string.
+                    expires_str = expires_dt.astimezone(timezone.utc).strftime(
+                        "%Y-%m-%dT%H:%M:%SZ"
+                    )
+                    self.add_finding(Finding(
+                        id="SECTXT-002",
+                        name="security.txt Expired",
+                        category="Security Policy",
+                        severity=INFO,
+                        confidence="High",
+                        url=url,
+                        evidence=(
+                            f"security.txt Expires field is {expires_str}, "
+                            f"which is in the past"
+                        ),
+                        impact=(
+                            "RFC 9116 says consumers should ignore an expired "
+                            "security.txt, so the published disclosure channel "
+                            "is effectively dead and reports may go nowhere."
+                        ),
+                        remediation=(
+                            "Update the Expires field to a future date and "
+                            "review the listed contacts on a schedule."
+                        ),
+                        cwe="CWE-200",
+                    ))
 
     def _check_robots_txt(self):
         # robots.txt sensitive-path audit (ROBOTS-001, LOW, CWE-200): a
