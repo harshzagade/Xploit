@@ -357,6 +357,7 @@ Xploit detects **25+ vulnerability types** across OWASP Top 10 categories:
 | | Referrer-Policy set to `unsafe-url` (full URL sent as referrer) | Header value audit (RP-002) |
 | | Permissions-Policy grants camera/microphone/geolocation to any origin (`*`) | Header value audit (PP-002) |
 | | Inline scripts allowed without a CSP nonce | CSP directive + inline script analysis |
+| | CSP without restrictive object-src/base-uri (CSP-004) | CSP directive analysis (object-src/default-src fallback, explicit base-uri) |
 | | Risky HTTP methods | OPTIONS request testing |
 | | HTTP TRACE method enabled (cross-site tracing) | TRACE request echo test |
 | | TLS certificate expired or expiring within 30 days | Leaf certificate notAfter read over a TLS handshake |
@@ -367,6 +368,7 @@ Xploit detects **25+ vulnerability types** across OWASP Top 10 categories:
 | | Open Redirect | Redirect parameter testing (standard + bypass forms: protocol-relative, backslash, encoded/double-encoded scheme, null-byte) |
 | **Other** | CORS misconfiguration | CORS header analysis |
 | | Clickjacking | Frame options check |
+| | Deprecated X-Frame-Options ALLOW-FROM (XFO-002) | Root-response header value audit |
 | | External scripts without Subresource Integrity | Script tag + integrity attribute analysis |
 | | security.txt disclosure channel present | /.well-known/security.txt presence + Contact: check |
 | | security.txt Expires field in the past (SECTXT-002) | Expires: field parsed and compared to current UTC time |

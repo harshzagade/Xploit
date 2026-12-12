@@ -485,6 +485,7 @@ class GeneralModule(BaseModule):
         self._check_sri()
         self._check_csp_nonce()
         self._check_csp_unsafe_eval()
+        self._check_csp_object_base()
         self._check_session_cookies()
         self._check_cacheability()
         self._check_directory_listing()
@@ -1003,6 +1004,102 @@ class GeneralModule(BaseModule):
                 cwe="CWE-693"
             ))
 
+    def _check_csp_object_base(self):
+        # Audit enforced CSPs for missing object-src/base-uri protection.
+        #
+        # A restrictive script-src does not, by itself, prevent plugin or
+        # object content from being loaded, nor does it stop an injected
+        # <base> element from changing how relative URLs are resolved.
+        # object-src falls back to default-src when it is absent, whereas
+        # base-uri never inherits from default-src and must be explicit.
+        #
+        # A side is protective only when its effective source list is
+        # non-empty and contains exclusively 'none' and/or 'self'.  This
+        # deliberately treats wildcards, schemes, host sources, and mixed
+        # lists such as "'self' https://cdn.example" as non-protective.
+        # The finding is raised only when neither side is protective, so
+        # either object-src 'none'/'self' (including through default-src)
+        # or an explicit base-uri 'none'/'self' suppresses it.
+        #
+        # Only enforced Content-Security-Policy headers on HTML responses
+        # are considered.  Report-Only policies provide no protection and
+        # are ignored.  No response body inspection or additional request
+        # is required.  Affected pages are grouped into one finding per
+        # host, with a bounded sample of paths in the evidence.
+        grouped = {}
+        for page_url, page_res in self.scanner.pages.items():
+            if page_res is None:
+                continue
+            headers = {key.lower(): value for key, value in page_res.headers.items()}
+            csp = headers.get("content-security-policy")
+            if not csp:
+                continue
+            content_type = headers.get("content-type")
+            if content_type and "text/html" not in content_type.lower():
+                continue
+            directives = {}
+            for part in csp.split(";"):
+                tokens = part.split()
+                if not tokens:
+                    continue
+                directives[tokens[0].lower()] = tokens[1:]
+            # An empty object-src directive carries no source list, so it
+            # falls back to default-src like an absent one.
+            object_sources = directives.get("object-src") or directives.get("default-src", [])
+            base_sources = directives.get("base-uri", [])
+            # Only quoted keywords count: unquoted none/self are hostnames
+            # in CSP, not restrictions (Gemini review, 2026-12-12).
+            restrictive_sources = {"'none'", "'self'"}
+            object_protective = bool(object_sources) and all(
+                token.lower() in restrictive_sources for token in object_sources)
+            base_protective = bool(base_sources) and all(
+                token.lower() in restrictive_sources for token in base_sources)
+            if object_protective or base_protective:
+                continue
+            parsed = urlparse(page_url)
+            host = parsed.netloc.lower()
+            path = parsed.path or "/"
+            if host not in grouped:
+                grouped[host] = (page_url, 1, [path])
+            else:
+                first_url, count, paths = grouped[host]
+                if len(paths) < 5:
+                    paths.append(path)
+                grouped[host] = (first_url, count + 1, paths)
+        for host in sorted(grouped):
+            first_url, count, paths = grouped[host]
+            sample_paths = ", ".join(sorted(set(paths))[:5])
+            suffix = "…" if count > 5 else ""
+            page_label = "page" if count == 1 else "pages"
+            self.add_finding(Finding(
+                id="CSP-004",
+                name="CSP Lacks object-src/base-uri Restrictions",
+                category="Content Security Policy",
+                severity=LOW,
+                confidence="High",
+                url=first_url,
+                evidence=(
+                    "The enforced Content-Security-Policy does not restrict "
+                    "either plugin/object loading or base URL resolution: "
+                    "the effective object-src is missing or not restrictive, "
+                    "and base-uri is missing or not restrictive on "
+                    f"{count} HTML {page_label} for host {host}. "
+                    f"Sample paths: {sample_paths}{suffix}."
+                ),
+                impact=(
+                    "Plugin and object content may be loaded from "
+                    "attacker-controlled sources, and an injected <base> "
+                    "element may redirect relative URLs, despite the "
+                    "presence of a Content Security Policy."
+                ),
+                remediation=(
+                    "Add object-src 'none' and base-uri 'self' to the "
+                    "Content-Security-Policy, or use base-uri 'none' if "
+                    "the application does not require a base URL."
+                ),
+                cwe="CWE-693",
+            ))
+
     def _check_session_cookies(self):
         seen_cookie_names: set[str] = set()
         session_pattern = _SESSION_COOKIE_RE
@@ -1368,15 +1465,66 @@ class GeneralModule(BaseModule):
                 ))
 
     def _check_clickjacking(self):
+        # X-Frame-Options ALLOW-FROM is deprecated and ignored by modern
+        # browsers. Its presence may give the application a false sense
+        # of framing protection even though the header is ineffective.
+        #
+        # An enforced CSP frame-ancestors directive takes precedence over
+        # X-Frame-Options in modern browsers and provides an alternative
+        # mechanism for controlling which origins may frame the page.
+        #
+        # Parse frame-ancestors as an actual CSP directive rather than
+        # performing a substring search, which could incorrectly match
+        # another directive's value or reporting endpoint. An empty
+        # frame-ancestors directive carries no source list and does not
+        # suppress anything.
+        #
+        # Normalize header names because HTTP header names are
+        # case-insensitive, while response header dictionaries may not be.
+        #
+        # CLK-001 reports missing anti-framing headers, while XFO-002
+        # reports a present but deprecated ALLOW-FROM header. These
+        # conditions are mutually exclusive and must never co-fire.
+        #
+        # Valid DENY and SAMEORIGIN values are accepted. Other invalid
+        # or unsupported X-Frame-Options values are outside the scope
+        # of this check. Only the root response is evaluated.
         res = self.scanner.pages.get(self.scanner.root)
-        if res is None: return
-        if "x-frame-options" not in res.headers and "frame-ancestors" not in res.headers.get("content-security-policy", "").lower():
+        if res is None:
+            return
+        headers = {k.lower(): v for k, v in res.headers.items()}
+        csp = headers.get("content-security-policy", "")
+        has_frame_ancestors = False
+        for part in csp.split(";"):
+            tokens = part.split()
+            if len(tokens) > 1 and tokens[0].lower() == "frame-ancestors":
+                has_frame_ancestors = True
+                break
+        if has_frame_ancestors:
+            return
+        xfo = headers.get("x-frame-options")
+        if xfo is None:
             self.add_finding(Finding(
                 id="CLK-001", name="Clickjacking Exposure",
                 category="Clickjacking", severity=MEDIUM, confidence="High",
                 url=res.url, evidence="No anti-framing headers found.",
-                impact="This response can likely be framed by another origin unless other controls exist, which increases clickjacking exposure.", 
+                impact="This response can likely be framed by another origin unless other controls exist, which increases clickjacking exposure.",
                 remediation="Set X-Frame-Options.", cwe="CWE-1021"
+            ))
+            return
+        xfo_value = xfo.strip()
+        xfo_lower = xfo_value.lower()
+        # Token boundary required: ALLOW-FROMX is not ALLOW-FROM.
+        if xfo_lower == "allow-from" or xfo_lower.startswith(("allow-from ", "allow-from	")):
+            self.add_finding(Finding(
+                id="XFO-002",
+                name="Deprecated X-Frame-Options ALLOW-FROM",
+                category="Clickjacking", severity=LOW, confidence="High",
+                url=res.url,
+                evidence=f"X-Frame-Options header value: {xfo_value[:200]}",
+                impact="ALLOW-FROM is deprecated and ignored by modern browsers, so the response may be framed by another origin, increasing clickjacking exposure.",
+                remediation="Replace ALLOW-FROM with X-Frame-Options: DENY or SAMEORIGIN, or use a Content-Security-Policy frame-ancestors directive.",
+                cwe="CWE-693"
             ))
 
     def _check_misconfig(self):
